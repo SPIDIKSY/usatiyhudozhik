@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import pf from 'mineflayer-pathfinder';
 import { HearingEngine } from './hearing.js';
 import { WorldEngine } from './world-engine.js';
 import { MemoryEngine, migrateLegacyMemory } from './memory-engine.js';
@@ -8,6 +7,7 @@ import { AssetRegistry } from './asset-registry.js';
 import { MotionArbiter, MOTION_PRIORITY } from './motion-arbiter.js';
 import { ReflexEngine } from './reflex-engine.js';
 import { SkillRegistry, registerDefaultSkills } from './skill-registry.js';
+import { createDefaultSkillActions } from './skill-actions.js';
 import { TaskMemory } from './task-memory.js';
 import { ResourceReservation } from './resource-reservation.js';
 import { PreparationEngine } from './preparation.js';
@@ -20,49 +20,25 @@ import { ContextCompiler } from './context-compiler.js';
 import { ModelRouter } from './model-router.js';
 import { createLlmRuntime } from './llm-runtime.js';
 import { Observability } from './observability.js';
-import { escapeWater, navigateSafely } from './navigation.js';
 import { CloudModelBridge } from './cloud-bridge.js';
 import { VoiceRadioManager } from '../../voice/radio.js';
 import { disableVeinminerForBot } from './veinminer-guard.js';
-
-function createDefaultSkillActions(agent, runtime) {
-    return {
-        escapeWater: () => escapeWater(agent.bot, runtime.motionArbiter),
-        navigateTo: (_ctx, args) => {
-            if (!agent.bot?.pathfinder) return { ok: false, status: 'no_pathfinder', reason: 'no_pathfinder' };
-            const goal = new pf.goals.GoalNear(args.x, args.y, args.z, args.range || 2);
-            return navigateSafely(agent.bot, goal, {
-                arbiter: runtime.motionArbiter,
-                assetRegistry: runtime.assetRegistry,
-            });
-        },
-        inspectAsset: (_ctx, args) => {
-            const verified = runtime.assetRegistry.verifyInLoadedWorld(agent.bot);
-            const match = verified.find((v) => v.assetKey === args.assetKey);
-            return { ok: true, status: match?.status || 'verified' };
-        },
-        equipItem: async (_ctx, args) => {
-            const items = typeof agent.bot?.inventory?.items === 'function' ? agent.bot.inventory.items() : [];
-            const item = items.find((i) => i.name === args.item);
-            if (!item || typeof agent.bot?.equip !== 'function') {
-                return { ok: false, reason: 'item_not_in_inventory' };
-            }
-            await agent.bot.equip(item, 'hand');
-            return { ok: true };
-        },
-    };
-}
 
 export class HarnessRuntimeHub {
     constructor(agent, options = {}) {
         this.agent = agent;
         this.agentName = options.agentName || agent?.name || 'UsatyiHudojnik';
         const botDir = options.botDir || (agent?.name ? path.resolve('bots', agent.name) : null);
+        const temporaryMemory = options.temporaryMemory === true || options.useDisk === false;
+        let sqlitePath = options.sqlitePath || ':memory:';
+        if (!options.sqlitePath && !temporaryMemory && botDir) {
+            fs.mkdirSync(botDir, { recursive: true });
+            sqlitePath = path.join(botDir, 'cognition.sqlite');
+        }
         const hasBotDir = Boolean(botDir && fs.existsSync(botDir));
-        const sqlitePath = options.sqlitePath || (hasBotDir ? path.join(botDir, 'cognition.sqlite') : ':memory:');
         const logPath = options.logPath !== undefined
             ? options.logPath
-            : (hasBotDir ? path.join(botDir, 'logs', 'harness-events.jsonl') : null);
+            : (!temporaryMemory && hasBotDir ? path.join(botDir, 'logs', 'harness-events.jsonl') : null);
 
         this.observability = new Observability({ logPath });
         this.llmRuntime = createLlmRuntime({

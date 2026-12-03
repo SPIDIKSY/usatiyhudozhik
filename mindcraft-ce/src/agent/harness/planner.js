@@ -89,6 +89,85 @@ export class HybridPlanner {
             return { ok: true, strategy: 'goap_smelt', steps, tempInfra, reservations, notes };
         }
 
+        if (type === 'repair_shelter') {
+            const dim = worldSnapshot?.observedFacts?.dimension || 'overworld';
+            const existing = goalSpec.assetKey
+                ? this.assetRegistry?.getAsset?.(goalSpec.assetKey)
+                : (this.assetRegistry?.findNearestAsset?.('house', worldSnapshot?.observedFacts?.position, dim)
+                    || this.assetRegistry?.findNearestAsset?.('shelter', worldSnapshot?.observedFacts?.position, dim));
+            if (existing && Number.isFinite(existing.x)) {
+                steps.push({ skillId: 'navigate_to', args: { x: existing.x, y: existing.y, z: existing.z } });
+            }
+            steps.push({ skillId: 'build_shelter', args: { mode: 'repair', assetKey: existing?.assetKey || goalSpec.assetKey || null } });
+            return { ok: true, strategy: 'htn_repair', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'craft') {
+            const item = goalSpec.item;
+            const count = Math.max(1, Number(goalSpec.count) || 1);
+            steps.push({ skillId: 'craft_item', args: { item, count }, targetCount: 1 });
+            return { ok: true, strategy: 'htn_craft', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'give' || type === 'give_all') {
+            steps.push({
+                skillId: 'give_to_player',
+                args: type === 'give_all' ? { player: goalSpec.player, all: true } : { player: goalSpec.player, item: goalSpec.item, count: goalSpec.count || 1 },
+                idempotentKey: `give:${goalSpec.taskId || Date.now()}:${goalSpec.player}:${type === 'give_all' ? 'all' : goalSpec.item}`,
+            });
+            return { ok: true, strategy: 'htn_give', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'equip') {
+            steps.push({ skillId: 'equip_item', args: { item: goalSpec.item, destination: goalSpec.destination || 'hand' } });
+            return { ok: true, strategy: 'htn_equip', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'eat') {
+            steps.push({ skillId: 'eat_food', args: {} });
+            return { ok: true, strategy: 'htn_eat', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'sleep') {
+            steps.push({ skillId: 'sleep_in_bed', args: {} });
+            return { ok: true, strategy: 'htn_sleep', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'fish') {
+            steps.push({ skillId: 'fish_one', args: {} });
+            return { ok: true, strategy: 'htn_fish', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'plant') {
+            steps.push({ skillId: 'plant_sapling', args: {} });
+            return { ok: true, strategy: 'htn_plant', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'approach') {
+            steps.push({ skillId: 'approach_player', args: { player: goalSpec.player } });
+            return { ok: true, strategy: 'htn_approach', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'follow') {
+            steps.push({ skillId: 'follow_player', args: { player: goalSpec.player } });
+            return { ok: true, strategy: 'htn_follow', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'explore') {
+            steps.push({ skillId: 'explore_area', args: {} });
+            return { ok: true, strategy: 'htn_explore', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'escape_water') {
+            steps.push({ skillId: 'escape_water', args: {} });
+            return { ok: true, strategy: 'htn_escape_water', steps, tempInfra, reservations, notes };
+        }
+
+        if (type === 'store') {
+            steps.push({ skillId: 'store_in_chest', args: { item: goalSpec.item || null, count: goalSpec.count || -1 } });
+            return { ok: true, strategy: 'htn_store', steps, tempInfra, reservations, notes };
+        }
+
         if (type === 'compound' && Array.isArray(goalSpec.steps)) {
             steps.push(...goalSpec.steps);
             return { ok: true, strategy: 'htn_compound', steps, tempInfra, reservations, notes };
