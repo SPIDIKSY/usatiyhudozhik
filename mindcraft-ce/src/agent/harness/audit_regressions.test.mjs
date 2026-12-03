@@ -638,7 +638,9 @@ test('15 & 17. GoalEngine drives autonomous decisions without starvation stall a
 test('18. Cancelled ModelRouter / CloudModelBridge request never invokes fallback local model', async () => {
     let localCalls = 0;
     const prevCloud = process.env.HUDOJNIK_CLOUD;
+    const prevTooken = process.env.TOOKEN_API_KEY;
     process.env.HUDOJNIK_CLOUD = '1';
+    process.env.TOOKEN_API_KEY = 'test-tooken-key-for-abort';
     try {
         const router = new ModelRouter({
             localRuntime: {
@@ -680,7 +682,10 @@ test('18. Cancelled ModelRouter / CloudModelBridge request never invokes fallbac
         }));
         assert.equal(localCalls, 0);
     } finally {
-        process.env.HUDOJNIK_CLOUD = prevCloud;
+        if (prevCloud === undefined) delete process.env.HUDOJNIK_CLOUD;
+        else process.env.HUDOJNIK_CLOUD = prevCloud;
+        if (prevTooken === undefined) delete process.env.TOOKEN_API_KEY;
+        else process.env.TOOKEN_API_KEY = prevTooken;
     }
 });
 

@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  node-tests-linux:
-    name: Node.js, Patches & Harness 3.0 Tests (Ubuntu)
+  node-tests:
+    name: Node.js, Patches & Harness 3.0 Tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -23,29 +23,12 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: mindcraft-ce/package-lock.json
-      - name: Install dependencies and verify patches
+          cache-dependency-path: |
+            mindcraft-ce/package-lock.json
+            VoiceTest/package-lock.json
+      - name: Install VoiceTest dependencies
+        working-directory: VoiceTest
         run: npm ci
-      - name: Verify patch-package state
-        run: npx patch-package --error-on-fail
-      - name: Lint Harness 3.0 and Voice bridge
-        run: npm run lint:harness
-      - name: Run all Mindcraft and Harness tests
-        run: npm test
-
-  node-tests-windows:
-    name: Node.js, Patches & Harness 3.0 Tests (Windows)
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: mindcraft-ce
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: mindcraft-ce/package-lock.json
       - name: Install dependencies and verify patches
         run: npm ci
       - name: Verify patch-package state

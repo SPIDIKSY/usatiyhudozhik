@@ -38,7 +38,9 @@ voice/models/
 *.mp3
 
 # Локальные сохранения бота, SQLite-базы и логи
-mindcraft-ce/bots/
+mindcraft-ce/bots/*
+!mindcraft-ce/bots/execTemplate.js
+!mindcraft-ce/bots/lintTemplate.js
 mindcraft-ce/hudojnik-backups/
 mindcraft-ce/diagnostics/
 mindcraft-ce/logs/
