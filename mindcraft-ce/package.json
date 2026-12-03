@@ -51,7 +51,9 @@
         "start": "node main.js",
         "reinstall": "npm run clean:modules && npm ci",
         "clean:modules": "node -e \"const fs=require('fs');if(fs.existsSync('node_modules'))fs.rmSync('node_modules',{recursive:true,force:true});\"",
-        "test": "node --test tests/*.test.js",
+        "lint:harness": "npx eslint src/agent/harness/*.js src/agent/harness/*.mjs src/voice/radio.js src/voice/bridge.js tests/harness_matrix.test.js",
+        "test:harness": "node --test src/agent/harness/*.test.mjs tests/harness_matrix.test.js",
+        "test": "node --test tests/*.test.js src/agent/harness/*.test.mjs",
         "test:live:mining": "node tests/live/mining_scenarios.js"
     },
     "devDependencies": {
