@@ -20,10 +20,15 @@ const KIND_ALIASES = {
     dialogue: 'episodic',
     note: 'semantic',
     place: 'spatial',
+    route: 'spatial',
     player: 'social',
     recipe: 'procedural',
     task: 'working',
+    goal: 'working',
+    error: 'experience',
 };
+
+const CURRENT_SCHEMA_VERSION = 2;
 
 export function normalizeMemoryKind(kind) {
     const raw = String(kind || 'episodic').trim().toLowerCase();
@@ -81,13 +86,20 @@ export class MemoryEngine {
         this.db = new DatabaseSync(this.sqlitePath);
         this.embedder = options.embedder || null;
         this.defaultNamespace = options.namespace || 'UsatyiHudojnik';
+        this._closed = false;
         this.initSchema();
+        this._runMigrations();
     }
 
     initSchema() {
         this.db.exec(`
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
+
+            CREATE TABLE IF NOT EXISTS schema_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS memories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,6 +134,43 @@ export class MemoryEngine {
                 tokenize = 'unicode61'
             );
         `);
+    }
+
+    runInTransaction(fn) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            const res = fn();
+            this.db.exec('COMMIT');
+            return res;
+        } catch (err) {
+            try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
+            throw err;
+        }
+    }
+
+    _runMigrations() {
+        const row = this.db.prepare('SELECT value FROM schema_meta WHERE key = ?').get('schema_version');
+        const current = row ? Number(row.value) : 1;
+        if (current >= CURRENT_SCHEMA_VERSION) return;
+
+        if (this.sqlitePath !== ':memory:' && fs.existsSync(this.sqlitePath) && row) {
+            try {
+                fs.copyFileSync(this.sqlitePath, `${this.sqlitePath}.v${current}.bak`);
+            } catch {
+                // Non-fatal backup guard
+            }
+        }
+        this.runInTransaction(() => {
+            if (current < 2) {
+                const cols = this.db.prepare('PRAGMA table_info(memories)').all().map((c) => c.name);
+                if (!cols.includes('last_observed_at')) {
+                    this.db.exec('ALTER TABLE memories ADD COLUMN last_observed_at INTEGER');
+                }
+            }
+            this.db.prepare(
+                'INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+            ).run('schema_version', String(CURRENT_SCHEMA_VERSION));
+        });
     }
 
     _syncFtsRow(id, memKey, content, kind, namespace) {
@@ -405,7 +454,47 @@ export class MemoryEngine {
         return { total, byKind };
     }
 
+    rememberPlace(key, content, coords = {}, metadata = {}, source = 'observed', confidence = 0.95) {
+        return this.remember({
+            kind: 'spatial',
+            key,
+            content,
+            dimension: coords.dimension || 'overworld',
+            x: coords.x,
+            y: coords.y,
+            z: coords.z,
+            metadata,
+            source,
+            confidence,
+        });
+    }
+
+    rememberPlayer(username, content, metadata = {}, source = 'observed', confidence = 0.9) {
+        if (!username) return null;
+        return this.remember({
+            kind: 'social',
+            key: `player:${String(username).trim().toLowerCase()}`,
+            content,
+            metadata,
+            source,
+            confidence,
+        });
+    }
+
+    rememberError(taskType, reason, metadata = {}) {
+        return this.remember({
+            kind: 'experience',
+            key: `error:${taskType}:${Date.now()}`,
+            content: `Ошибка в ${taskType}: ${reason}`,
+            metadata,
+            source: 'observed',
+            confidence: 0.95,
+        });
+    }
+
     close() {
+        if (this._closed) return;
+        this._closed = true;
         this.db.close();
     }
 }

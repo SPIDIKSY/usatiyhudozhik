@@ -89,6 +89,7 @@ export class ReflexEngine {
         this.activeReflex = null;
         this.lastSoundAlert = null;
         this._unsubSound = null;
+        this._lifecycleHandlers = null;
         this._busy = false;
         this._lastAteAt = 0;
     }
@@ -101,11 +102,28 @@ export class ReflexEngine {
                 }
             });
         }
+        if (this.bot && typeof this.bot.on === 'function' && !this._lifecycleHandlers) {
+            const resetLifecycle = () => {
+                this.activeReflex = null;
+                this.lastSoundAlert = null;
+                this._lastWaterEscapeAt = 0;
+                this._busy = false;
+                if (this.bot) this.bot.hudojnikReflexActive = false;
+            };
+            this._lifecycleHandlers = { resetLifecycle };
+            this.bot.on('death', resetLifecycle);
+            this.bot.on('spawn', resetLifecycle);
+        }
     }
 
     detach() {
         this._unsubSound?.();
         this._unsubSound = null;
+        if (this.bot && this._lifecycleHandlers && typeof this.bot.off === 'function') {
+            this.bot.off('death', this._lifecycleHandlers.resetLifecycle);
+            this.bot.off('spawn', this._lifecycleHandlers.resetLifecycle);
+        }
+        this._lifecycleHandlers = null;
     }
 
     detectUrgentHazard(now = Date.now()) {
@@ -169,6 +187,14 @@ export class ReflexEngine {
             && isActiveThreat(bot, e)
             && pos.distanceTo(e.position) <= 4.2
         );
+        if (Number.isFinite(bot.health) && bot.health <= 7 && meleeAttacker) {
+            return {
+                kind: 'low_health_retreat',
+                priority: 88,
+                position: meleeAttacker.position.clone(),
+                reason: `Низкое здоровье при угрозе ${meleeAttacker.name}`,
+            };
+        }
         if (meleeAttacker && !this.agent?.harness?.state?.manualActive) {
             return {
                 kind: 'hostile_defense',
@@ -228,7 +254,7 @@ export class ReflexEngine {
         try {
             if (hazard.kind === 'lava_fire') {
                 await this._handleLavaOrFire(token, hazard);
-            } else if (hazard.kind === 'creeper_evade') {
+            } else if (hazard.kind === 'creeper_evade' || hazard.kind === 'low_health_retreat') {
                 await this._handleCreeperEvade(token, hazard);
             } else if (hazard.kind === 'drowning_escape') {
                 lease?.release?.();
@@ -267,11 +293,17 @@ export class ReflexEngine {
         const items = typeof this.bot?.inventory?.items === 'function' ? this.bot.inventory.items() : [];
         const bucket = items.find((i) => i.name === 'water_bucket');
         if (bucket && typeof this.bot.activateItem === 'function') {
-            await (this.arbiter ? this.arbiter.equip(token, bucket, 'hand') : this.bot.equip?.(bucket, 'hand'));
-            await this.bot.activateItem();
+            const below = this.bot.entity.position.floored().offset(0, -1, 0);
+            if (typeof this.bot.lookAt === 'function') {
+                await (this.arbiter ? this.arbiter.lookAt(token, below, true) : this.bot.lookAt(below, true));
+            }
+            const equipped = this.arbiter ? await this.arbiter.equip(token, bucket, 'hand') : (await this.bot.equip?.(bucket, 'hand'), true);
+            if (equipped && (!this.arbiter || this.arbiter.isOwner(token))) {
+                await this.bot.activateItem();
+            }
         }
         const dest = findSafeRetreatPoint(this.bot, hazard.position);
-        if (dest && this.bot.pathfinder?.setGoal) {
+        if (dest && this.bot.pathfinder?.setGoal && (!this.arbiter || this.arbiter.isOwner(token))) {
             const pfMod = await import('mineflayer-pathfinder');
             const pf = pfMod.default;
             this.arbiter?.setMovements(token, createSafeMovements(this.bot, { allowDig: false }));

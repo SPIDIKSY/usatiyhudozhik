@@ -289,10 +289,13 @@ export async function searchPathSlices(bot, movements, goal, timeoutMs = 1000) {
     }
     movements.updateLavaAvoidance?.();
     let last = { status: 'partial', path: [] };
+    const deadline = Date.now() + Math.max(200, timeoutMs + 500);
+    let slices = 0;
     const iter = bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: timeoutMs });
     for (const step of iter) {
         last = step.result || last;
-        if (last.status !== 'partial' || bot.interrupt_code) break;
+        slices++;
+        if (last.status !== 'partial' || bot.interrupt_code || Date.now() > deadline || slices >= 200) break;
         await new Promise((resolve) => setTimeout(resolve, 0));
     }
     return last;

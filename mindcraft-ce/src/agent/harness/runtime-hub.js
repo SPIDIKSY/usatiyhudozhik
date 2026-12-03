@@ -131,6 +131,20 @@ export class HarnessRuntimeHub {
         this.hearing.attach();
         this.reflexEngine.attach();
         disableVeinminerForBot(bot);
+        if (typeof bot.on === 'function' && !this._deathHooked) {
+            this._deathHooked = true;
+            bot.on('death', () => {
+                const pos = bot.entity?.position;
+                if (pos) {
+                    const dim = bot.game?.dimension || 'overworld';
+                    this.memoryEngine.rememberPlace(
+                        `death:${dim}:${Math.round(pos.x)},${Math.round(pos.z)}`,
+                        `Место смерти в ${dim}: (${Math.round(pos.x)}, ${Math.round(pos.y)}, ${Math.round(pos.z)})`,
+                        { dimension: dim, x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) }
+                    );
+                }
+            });
+        }
         if (bot.voicechat) {
             this.voiceRadio = new VoiceRadioManager(bot);
             void this.voiceRadio.ensureRadioChannel();

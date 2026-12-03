@@ -146,3 +146,23 @@ test('migrateLegacyMemory archives repeated poisoned turns and imports island-st
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+test('HarnessRuntimeHub creates botDir and persists MemoryEngine across restarts', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hudojnik-persist-'));
+    const botDir = path.join(tmpRoot, 'new-bot-dir');
+    try {
+        const { HarnessRuntimeHub } = await import('./runtime-hub.js');
+        const hub1 = new HarnessRuntimeHub({ name: 'PersistBot' }, { botDir, disableEmbedder: true });
+        hub1.memoryEngine.rememberPlace('base-camp', 'Лагерь у берега', { x: 10, y: 64, z: -5 });
+        hub1.dispose();
+
+        assert.ok(fs.existsSync(path.join(botDir, 'cognition.sqlite')));
+
+        const hub2 = new HarnessRuntimeHub({ name: 'PersistBot' }, { botDir, disableEmbedder: true });
+        const hits = hub2.memoryEngine.search('PersistBot', 'берега', 5);
+        assert.ok(hits.some((h) => h.key === 'base-camp'));
+        hub2.dispose();
+    } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+});
