@@ -108,6 +108,11 @@ test('ExperienceEngine ranks reliable faster methods higher and GoalEngine repai
             },
         }, { manualActive: false, activeTask: false, reflexActive: false });
         assert.equal(goal?.type, 'repair_shelter');
+
+        const explanation = goalEngine.explainState({
+            activeTask: { goal: 'Добыть 32 булыжника', status: 'running', step: 'gather_block(12/32)' },
+        });
+        assert.ok(explanation.includes('32') && explanation.includes('12/32'));
     } finally {
         mem.close();
     }
