@@ -209,9 +209,18 @@ export async function escapeWater(bot, arbiter = null, options = {}) {
     if (!bot?.entity?.position) return { ok: false, reason: 'no_bot_entity' };
     if (!isInWaterNow(bot)) return { ok: true, reason: 'already_dry' };
 
-    const lease = arbiter?.acquire('water_escape', options.priority || MOTION_PRIORITY.REFLEX, 'Выход из воды');
-    if (arbiter && !lease?.ok) return { ok: false, reason: 'arbiter_blocked', blockedBy: lease?.blockedBy };
-    const token = lease?.token ?? 'water_escape';
+    const providedToken = options.leaseToken ?? null;
+    const ownsProvided = Boolean(arbiter && providedToken != null && arbiter.isOwner(providedToken));
+    if (arbiter && providedToken != null && !ownsProvided) {
+        return { ok: false, status: 'preempted', reason: 'stale_motion_token' };
+    }
+    const lease = ownsProvided
+        ? null
+        : arbiter?.acquire('water_escape', options.priority || MOTION_PRIORITY.REFLEX, 'Выход из воды');
+    if (arbiter && !ownsProvided && !lease?.ok) {
+        return { ok: false, reason: 'arbiter_blocked', blockedBy: lease?.blockedBy };
+    }
+    const token = ownsProvided ? providedToken : (lease?.token ?? 'water_escape');
 
     const maxMs = Number.isFinite(options.maxMs) ? options.maxMs : 6000;
     const deadline = Date.now() + maxMs;
@@ -219,6 +228,9 @@ export async function escapeWater(bot, arbiter = null, options = {}) {
 
     try {
         while (!bot.interrupt_code && Date.now() < deadline) {
+            if (arbiter && !arbiter.isOwner(token)) {
+                return { ok: false, status: 'preempted', reason: 'motion_preempted' };
+            }
             if (!isInWaterNow(bot)) {
                 return { ok: true, reason: 'reached_dry_land', position: bot.entity.position.floored() };
             }
@@ -235,7 +247,12 @@ export async function escapeWater(bot, arbiter = null, options = {}) {
                 arbiter?.setGoal(token, new pf.goals.GoalNear(shore.x, shore.y, shore.z, 1), true)
                     ?? bot.pathfinder.setGoal?.(new pf.goals.GoalNear(shore.x, shore.y, shore.z, 1), true);
                 if (typeof bot.lookAt === 'function') {
-                    await (arbiter ? arbiter.lookAt(token, shore.offset(0.5, 1, 0.5)) : bot.lookAt(shore.offset(0.5, 1, 0.5)));
+                    const looked = arbiter
+                        ? await arbiter.lookAt(token, shore.offset(0.5, 1, 0.5))
+                        : (await bot.lookAt(shore.offset(0.5, 1, 0.5)), true);
+                    if (arbiter && !looked) {
+                        return { ok: false, status: 'preempted', reason: 'motion_preempted' };
+                    }
                 }
                 if (pos.distanceTo(shore) <= 2.4 && shore.y >= pos.y - 0.1) {
                     arbiter?.setControlState(token, 'jump', true) ?? bot.setControlState?.('jump', true);
@@ -254,11 +271,13 @@ export async function escapeWater(bot, arbiter = null, options = {}) {
             ? { ok: true, reason: 'reached_dry_land', position: bot.entity.position.floored() }
             : { ok: false, reason: bot.interrupt_code ? 'interrupted' : 'shore_not_reached' };
     } finally {
-        arbiter?.clearControls(token) ?? bot.clearControlStates?.();
-        try {
-            bot.pathfinder?.stop?.();
-        } catch {
-            // Ignore mock stop gaps
+        if (!arbiter || arbiter.isOwner(token)) {
+            arbiter?.clearControls(token) ?? bot.clearControlStates?.();
+            try {
+                bot.pathfinder?.stop?.();
+            } catch {
+                // Ignore mock stop gaps
+            }
         }
         lease?.release?.();
     }
@@ -287,20 +306,30 @@ export async function navigateSafely(bot, goal, options = {}) {
         return { ok: false, status: 'interrupted', reason: 'interrupt_code', stepsTried: [] };
     }
 
-    const arbiter = options.arbiter || bot.harness?.motionArbiter || null;
+    const arbiter = options.arbiter || bot.harness?.motionArbiter || bot.harness3?.motionArbiter || null;
     const owner = options.owner || 'navigation';
-    const lease = arbiter?.acquire(owner, options.priority || MOTION_PRIORITY.TASK, options.reason || 'Безопасная навигация');
-    if (arbiter && !lease?.ok) {
+    const providedToken = options.leaseToken ?? null;
+    const ownsProvided = Boolean(arbiter && providedToken != null && arbiter.isOwner(providedToken));
+    if (arbiter && providedToken != null && !ownsProvided) {
+        return { ok: false, status: 'preempted', reason: 'stale_motion_token', stepsTried: [] };
+    }
+    const lease = ownsProvided
+        ? null
+        : arbiter?.acquire(owner, options.priority || MOTION_PRIORITY.TASK, options.reason || 'Безопасная навигация');
+    if (arbiter && !ownsProvided && !lease?.ok) {
         return { ok: false, status: 'blocked', reason: 'arbiter_blocked', blockedBy: lease?.blockedBy, stepsTried: [] };
     }
-    const token = lease?.token ?? owner;
+    const token = ownsProvided ? providedToken : (lease?.token ?? owner);
     const stepsTried = [];
 
     try {
         if (isInWaterNow(bot) && options.escapeWaterFirst !== false) {
             stepsTried.push('escape_water');
-            const shoreRes = await escapeWater(bot, null, { maxMs: 3500 });
+            const shoreRes = await escapeWater(bot, arbiter, { maxMs: 3500, leaseToken: arbiter ? token : null });
             if (bot.interrupt_code) return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            if (arbiter && !arbiter.isOwner(token)) {
+                return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
+            }
             if (!shoreRes.ok && options.requireDryStart) {
                 return { ok: false, status: 'water_trapped', reason: shoreRes.reason, stepsTried };
             }
@@ -347,8 +376,18 @@ export async function navigateSafely(bot, goal, options = {}) {
             }
         }
 
-        arbiter?.setMovements(token, chosenMovements) ?? bot.pathfinder.setMovements?.(chosenMovements);
-        await (arbiter ? arbiter.goto(token, goal) : bot.pathfinder.goto(goal));
+        if (arbiter) {
+            if (!arbiter.setMovements(token, chosenMovements)) {
+                return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
+            }
+            const arrived = await arbiter.goto(token, goal);
+            if (!arrived) {
+                return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
+            }
+        } else {
+            bot.pathfinder.setMovements?.(chosenMovements);
+            await bot.pathfinder.goto(goal);
+        }
         return { ok: true, status: 'arrived', reason: 'ok', stepsTried };
     } catch (err) {
         return { ok: false, status: 'error', reason: err?.message || String(err), stepsTried };

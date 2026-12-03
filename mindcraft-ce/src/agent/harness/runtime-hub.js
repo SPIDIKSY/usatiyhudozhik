@@ -150,7 +150,7 @@ export class HarnessRuntimeHub {
         if (!bot) return;
         this.hearing.bot = bot;
         this.worldEngine.bot = bot;
-        this.motionArbiter.bot = bot;
+        this.motionArbiter.attachBot(bot);
         this.reflexEngine.bot = bot;
         this.hearing.attach();
         this.reflexEngine.attach();

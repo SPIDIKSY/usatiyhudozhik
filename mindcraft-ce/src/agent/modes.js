@@ -26,6 +26,7 @@ const modes_list = [
     {
         name:'creeper_escape',description:'Immediate escape from nearby creepers, independent of LLM and normal combat.',interrupts:['all'],on:true,active:false,
         update:async function(agent){
+            if(agent?.harness?.runtime?.reflexEngine)return;
             const b=agent.bot;
             const c=world.getNearestEntityWhere(b,e=>e.name==='creeper'&&e.isValid!==false,7);
             if(!c||skills.isFleeing(b))return;
@@ -43,6 +44,7 @@ const modes_list = [
         active: false,
         fall_blocks: ['sand', 'gravel', 'concrete_powder'], // includes matching substrings like 'sandstone' and 'red_sand'
         update: async function (agent) {
+            if (agent?.harness?.runtime?.reflexEngine) return;
             const bot = agent.bot;
             let block = bot.blockAt(bot.entity.position);
             let blockAbove = bot.blockAt(bot.entity.position.offset(0, 1, 0));
@@ -144,6 +146,7 @@ const modes_list = [
         on: true,
         active: false,
         update: async function (agent) {
+            if (agent?.harness?.runtime?.reflexEngine) return;
             const enemy = world.getNearestEntityWhere(agent.bot, entity => isActiveThreat(agent.bot, entity), 8);
             if (enemy && await world.isClearPath(agent.bot, enemy)) {
                 const creeper = shouldRetreat(agent.bot, enemy);
@@ -264,29 +267,39 @@ const modes_list = [
         next_change: 0,
         update: function (agent) {
             if (agent?.motionArbiter && !agent.motionArbiter.isIdleAllowed()) return;
-            const entity = agent.bot.nearestEntity();
-            let entity_in_view = entity && entity.position.distanceTo(agent.bot.entity.position) < 10 && entity.name !== 'enderman';
-            if (entity_in_view && entity !== this.last_entity) {
-                this.staring = true;
-                this.last_entity = entity;
-                this.next_change = Date.now() + Math.random() * 1000 + 4000;
-            }
-            if (entity_in_view && this.staring) {
-                let isbaby = entity.type !== 'player' && entity.metadata[16];
-                let height = isbaby ? entity.height/2 : entity.height;
-                agent.bot.lookAt(entity.position.offset(0, height, 0));
-            }
-            if (!entity_in_view)
-                this.last_entity = null;
-            if (Date.now() > this.next_change) {
-                // look in random direction
-                this.staring = Math.random() < 0.3;
-                if (!this.staring) {
-                    const yaw = Math.random() * Math.PI * 2;
-                    const pitch = (Math.random() * Math.PI/2) - Math.PI/4;
-                    agent.bot.look(yaw, pitch, false);
+            const arbiter = agent?.motionArbiter;
+            const idleLease = arbiter ? arbiter.acquire('idle_staring', 10, 'Осмотр вокруг') : null;
+            if (arbiter && !idleLease?.ok) return;
+            try {
+                const entity = agent.bot.nearestEntity();
+                let entity_in_view = entity && entity.position.distanceTo(agent.bot.entity.position) < 10 && entity.name !== 'enderman';
+                if (entity_in_view && entity !== this.last_entity) {
+                    this.staring = true;
+                    this.last_entity = entity;
+                    this.next_change = Date.now() + Math.random() * 1000 + 4000;
                 }
-                this.next_change = Date.now() + Math.random() * 10000 + 2000;
+                if (entity_in_view && this.staring) {
+                    let isbaby = entity.type !== 'player' && entity.metadata[16];
+                    let height = isbaby ? entity.height/2 : entity.height;
+                    const lookTarget = entity.position.offset(0, height, 0);
+                    if (arbiter) void arbiter.lookAt(idleLease.token, lookTarget);
+                    else agent.bot.lookAt(lookTarget);
+                }
+                if (!entity_in_view)
+                    this.last_entity = null;
+                if (Date.now() > this.next_change) {
+                    // look in random direction
+                    this.staring = Math.random() < 0.3;
+                    if (!this.staring) {
+                        const yaw = Math.random() * Math.PI * 2;
+                        const pitch = (Math.random() * Math.PI/2) - Math.PI/4;
+                        if (arbiter) void arbiter.look(idleLease.token, yaw, pitch, false);
+                        else agent.bot.look(yaw, pitch, false);
+                    }
+                    this.next_change = Date.now() + Math.random() * 10000 + 2000;
+                }
+            } finally {
+                idleLease?.release?.();
             }
         }
     },

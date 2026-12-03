@@ -9,7 +9,10 @@ import pf from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';
 import { safeFood, eat } from './requests.js';
 import { HarnessRuntimeHub } from './runtime-hub.js';
-const OWNER='SPIDIDY';
+import { navigateSafely } from './navigation.js';
+import { MOTION_PRIORITY } from './motion-arbiter.js';
+import { getPrimaryOwner } from './player-config.js';
+const OWNER=getPrimaryOwner();
 const PAUSE_MODES=['hunting','cowardice','item_collecting','torch_placing','elbow_room','unstuck'];
 const now=()=>Date.now();
 function isRegion(r){return r&&['minX','maxX','minY','maxY','minZ','maxZ'].every(k=>Number.isSafeInteger(r[k]))&&r.maxX-r.minX>=6&&r.maxX-r.minX<64&&r.maxZ-r.minZ>=6&&r.maxZ-r.minZ<64&&r.maxY>=r.minY&&typeof r.dimension==='string';}
@@ -231,12 +234,14 @@ export class IslandHarness{
         this.bot.hudojnikManualMode=true;this.agent.hudPhase='Возвращается на базу';
         try{
             await this.agent.actions.runAction('island:return',async()=>{
-                const moves=new pf.Movements(this.bot);
-                moves.canDig=false;
-                moves.allow1by1towers=false;
-                moves.scafoldingBlocks=[];
-                this.bot.pathfinder.setMovements(moves);
-                await this.bot.pathfinder.goto(new pf.goals.GoalNearXZ(cx,cz,6));
+                await navigateSafely(this.bot, new pf.goals.GoalNearXZ(cx,cz,6), {
+                    arbiter: this.runtime?.motionArbiter,
+                    assetRegistry: this.runtime?.assetRegistry,
+                    owner: 'island:return',
+                    priority: MOTION_PRIORITY.AUTONOMOUS,
+                    reason: 'Возвращение на базу',
+                    allowDig: false,
+                });
             },{timeout:2});
         }finally{
             if(this.manual===0)this.bot.hudojnikManualMode=false;

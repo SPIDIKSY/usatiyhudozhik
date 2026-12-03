@@ -13,6 +13,18 @@ export class MotionArbiter {
         this.activeLease = null;
         this.preemptCount = 0;
         this._nextToken = 1;
+        this._epoch = 1;
+        this._attachedBots = new WeakSet();
+    }
+
+    attachBot(bot) {
+        this.bot = bot;
+        if (!bot || this._attachedBots.has(bot)) return;
+        this._attachedBots.add(bot);
+        if (typeof bot.on === 'function') {
+            bot.on('death', () => this.stopAll('bot_death'));
+            bot.on('end', () => this.stopAll('bot_end'));
+        }
     }
 
     acquire(owner, priority = MOTION_PRIORITY.TASK, reason = '', options = {}) {
@@ -41,8 +53,10 @@ export class MotionArbiter {
         }
 
         const token = this._nextToken++;
+        const epoch = this._epoch;
         const lease = {
             token,
+            epoch,
             owner,
             priority,
             reason,
@@ -55,9 +69,9 @@ export class MotionArbiter {
     }
 
     release(tokenOrOwner) {
-        if (!this.activeLease) return false;
+        if (!this.activeLease || tokenOrOwner == null) return false;
         const matches = typeof tokenOrOwner === 'number'
-            ? this.activeLease.token === tokenOrOwner
+            ? (this.activeLease.token === tokenOrOwner && this.activeLease.epoch === this._epoch)
             : this.activeLease.owner === tokenOrOwner;
         if (!matches) return false;
         this.activeLease = null;
@@ -65,10 +79,19 @@ export class MotionArbiter {
     }
 
     isOwner(tokenOrOwner) {
-        if (!this.activeLease) return true;
+        if (!this.activeLease || tokenOrOwner == null) return false;
+        if (this.activeLease.epoch !== this._epoch) return false;
         return typeof tokenOrOwner === 'number'
             ? this.activeLease.token === tokenOrOwner
             : this.activeLease.owner === tokenOrOwner;
+    }
+
+    assertOwner(tokenOrOwner) {
+        if (!this.isOwner(tokenOrOwner)) {
+            const err = new Error('Motion lease is missing, released, or preempted');
+            err.code = 'motion_preempted';
+            throw err;
+        }
     }
 
     isIdleAllowed() {
@@ -95,14 +118,21 @@ export class MotionArbiter {
         if (!this.isOwner(tokenOrOwner)) return false;
         if (typeof this.bot?.pathfinder?.goto !== 'function') return false;
         await this.bot.pathfinder.goto(goal);
-        return true;
+        return this.isOwner(tokenOrOwner);
+    }
+
+    async look(tokenOrOwner, yaw, pitch, force = false) {
+        if (!this.isOwner(tokenOrOwner)) return false;
+        if (typeof this.bot?.look !== 'function') return false;
+        await this.bot.look(yaw, pitch, force);
+        return this.isOwner(tokenOrOwner);
     }
 
     async lookAt(tokenOrOwner, point, force = false) {
         if (!this.isOwner(tokenOrOwner)) return false;
         if (typeof this.bot?.lookAt !== 'function' || !point) return false;
         await this.bot.lookAt(point, force);
-        return true;
+        return this.isOwner(tokenOrOwner);
     }
 
     setControlState(tokenOrOwner, control, state) {
@@ -111,7 +141,7 @@ export class MotionArbiter {
         return true;
     }
 
-    clearControls(tokenOrOwner) {
+    clearControls(tokenOrOwner = null) {
         if (tokenOrOwner != null && !this.isOwner(tokenOrOwner)) return false;
         this.bot?.clearControlStates?.();
         return true;
@@ -121,12 +151,40 @@ export class MotionArbiter {
         if (!this.isOwner(tokenOrOwner)) return false;
         if (typeof this.bot?.equip !== 'function' || !item) return false;
         await this.bot.equip(item, destination);
+        return this.isOwner(tokenOrOwner);
+    }
+
+    async dig(tokenOrOwner, block, forceLook = true, digFace = 'raycast') {
+        if (!this.isOwner(tokenOrOwner)) return false;
+        if (typeof this.bot?.dig !== 'function' || !block) return false;
+        await this.bot.dig(block, forceLook, digFace);
+        return this.isOwner(tokenOrOwner);
+    }
+
+    async placeBlock(tokenOrOwner, refBlock, faceVec) {
+        if (!this.isOwner(tokenOrOwner)) return false;
+        if (typeof this.bot?.placeBlock !== 'function' || !refBlock || !faceVec) return false;
+        await this.bot.placeBlock(refBlock, faceVec);
+        return this.isOwner(tokenOrOwner);
+    }
+
+    pvpAttack(tokenOrOwner, entity) {
+        if (!this.isOwner(tokenOrOwner)) return false;
+        if (typeof this.bot?.pvp?.attack !== 'function' || !entity) return false;
+        this.bot.pvp.attack(entity);
+        return true;
+    }
+
+    pvpStop(tokenOrOwner = null) {
+        if (tokenOrOwner != null && !this.isOwner(tokenOrOwner)) return false;
+        this.bot?.pvp?.stop?.();
         return true;
     }
 
     stopAll(reason = 'stop') {
         const prev = this.activeLease;
         this.activeLease = null;
+        this._epoch++;
         if (prev?.onPreempt) {
             try {
                 prev.onPreempt('emergency_stop', MOTION_PRIORITY.EMERGENCY_STOP, reason);
@@ -139,6 +197,21 @@ export class MotionArbiter {
     }
 
     _haltLowLevel() {
+        try {
+            this.bot?.stopDigging?.();
+        } catch {
+            // Ignore absent or mock digging state
+        }
+        try {
+            this.bot?.stopFishing?.();
+        } catch {
+            // Ignore absent fishing plugin
+        }
+        try {
+            this.bot?.collectBlock?.cancelTask?.();
+        } catch {
+            // Ignore absent collectblock plugin
+        }
         try {
             this.bot?.pathfinder?.stop?.();
         } catch {

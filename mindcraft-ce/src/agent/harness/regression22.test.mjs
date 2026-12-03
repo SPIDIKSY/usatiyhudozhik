@@ -40,7 +40,24 @@ test('MotionArbiter enforces priority ownership and prevents idle staring during
     assert.equal(reflex.ok, true);
     assert.equal(preempted, true);
     assert.ok(stopped >= 1);
+    assert.equal(arbiter.isOwner(task.token), false);
+    assert.equal(arbiter.setGoal(task.token, {}), false);
     reflex.release();
+
+    // Released / stopped / death / end stale tokens must NEVER own motion
+    assert.equal(arbiter.isOwner(reflex.token), false);
+    assert.equal(arbiter.setGoal(reflex.token, {}), false);
+    assert.equal(arbiter.setControlState(reflex.token, 'jump', true), false);
+
+    const evBot = new EventEmitter();
+    evBot.pathfinder = { stop: () => {}, setGoal: () => {}, setMovements: () => {}, isMoving: () => false };
+    evBot.pvp = { stop: () => {} };
+    evBot.clearControlStates = () => {};
+    arbiter.attachBot(evBot);
+    const liveTask = arbiter.acquire('live_task', MOTION_PRIORITY.TASK, 'mine');
+    assert.equal(arbiter.isOwner(liveTask.token), true);
+    evBot.emit('death');
+    assert.equal(arbiter.isOwner(liveTask.token), false);
 });
 
 test('Navigation blocks bare-hand stone breaking, protects assets, and selects best tool tier', () => {
