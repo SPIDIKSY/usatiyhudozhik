@@ -143,6 +143,12 @@ export function attachVoice(agent) {
         void radio.ensureRadioChannel();
     });
 
+    bot.on('voicechat_disconnect', () => {
+        connected = false;
+        queuedAudio = null;
+        playbackEpoch++;
+    });
+
     agent.voiceReply = function(text) {
         text = String(text || '').trim();
 
@@ -211,8 +217,10 @@ export function attachVoice(agent) {
 
     const handleVoicePacket = packet => {
         if (!ready || closed) return;
+        if (!packet?.sender || packet.sender === bot.username) return;
         if (!allowed.has(packet.sender)) return;
         if (!packet.data?.length) return;
+        if (!speakers.has(packet.sender) && speakers.size >= 16) return;
 
         let state = speakers.get(packet.sender);
 
@@ -242,15 +250,32 @@ export function attachVoice(agent) {
     bot.on('voicechat_player_sound', handleVoicePacket);
     bot.on('voicechat_group_sound', handleVoicePacket);
 
-    bot.once('end', () => {
-        closed = true;queuedAudio=null;playbackEpoch++;
+    const cleanupVoice = () => {
+        if (closed) return;
+        closed = true;
+        queuedAudio = null;
+        playbackEpoch++;
         connected = false;
-
         for (const state of speakers.values()) {
             clearTimeout(state.timer);
         }
-
         speakers.clear();
-        engine.kill();
-    });
+        for (const job of pending.values()) {
+            clearTimeout(job.timer);
+            job.reject(new Error('Voice engine closed'));
+        }
+        pending.clear();
+        try {
+            engine.kill('SIGTERM');
+            const killTimer = setTimeout(() => {
+                try { engine.kill('SIGKILL'); } catch { /* already exited */ }
+            }, 1500);
+            killTimer.unref?.();
+        } catch {
+            // Ignore already-dead child process
+        }
+    };
+
+    bot.once('end', cleanupVoice);
+    process.once('exit', cleanupVoice);
 }

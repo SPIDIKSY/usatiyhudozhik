@@ -86,9 +86,10 @@ public final class HudojnikControlScreen extends Screen {
     }
 
     private void addActionButton(int x, int y, int w, int h, String label, String action) {
-        addRenderableWidget(Button.builder(Component.literal(label), b ->
-                api.sendAction(action, null, this::setFeedback)
-        ).bounds(x, y, w, h).build());
+        addRenderableWidget(Button.builder(Component.literal(label), b -> {
+            setFeedback("Отправка команды...");
+            api.sendAction(action, null, this::setFeedback);
+        }).bounds(x, y, w, h).build());
     }
 
     private void sendCustomCommand() {
@@ -99,6 +100,7 @@ public final class HudojnikControlScreen extends Screen {
             return;
         }
         commandBox.setValue("");
+        setFeedback("Отправка команды...");
         api.sendAction("message", text, this::setFeedback);
     }
 
@@ -143,10 +145,15 @@ public final class HudojnikControlScreen extends Screen {
 
         graphics.text(this.font, st.summaryLine(), boxLeft + 8, boxTop + 5, accent, true);
 
-        String statsLine = st.inGame()
-                ? String.format("HP: %.0f/20  ·  Голод: %.0f/20  ·  Автономка: %s",
-                        st.health(), st.food(), st.autonomousEnabled() ? "ВКЛ" : "ПАУЗА")
-                : "Ожидание подключения к серверу...";
+        String statsLine;
+        if (!st.apiReachable()) {
+            statsLine = "Бот не запущен (нет ответа от 127.0.0.1:8080)";
+        } else if (!st.connected() || !st.inGame()) {
+            statsLine = "Бот отключён от Minecraft-сервера";
+        } else {
+            statsLine = String.format("HP: %.0f/20  ·  Голод: %.0f/20  ·  Автономка: %s",
+                    st.health(), st.food(), st.autonomousEnabled() ? "ВКЛ" : "ПАУЗА");
+        }
         graphics.text(this.font, statsLine, boxLeft + 8, boxTop + 18, 0xFFD8DEE9, false);
         graphics.text(this.font, st.homeZoneLabel(), boxLeft + 8, boxTop + 31, 0xFFA3B1C6, false);
 

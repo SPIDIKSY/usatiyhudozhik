@@ -24,11 +24,19 @@ except Exception:
 
 torch.set_num_threads(4)
 
-whisper = WhisperModel(
-    "turbo",
-    device="cuda",
-    compute_type="int8_float16"
-)
+try:
+    whisper = WhisperModel(
+        "turbo",
+        device="cuda",
+        compute_type="int8_float16"
+    )
+except Exception as e:
+    print(f"[Voice] Whisper CUDA failed, using CPU fallback: {e}", file=sys.stderr, flush=True)
+    whisper = WhisperModel(
+        "turbo",
+        device="cpu",
+        compute_type="int8"
+    )
 
 PIPER_MODEL_PATH = Path(__file__).parent / "models" / "ru_RU-denis-medium.onnx"
 piper_voice = None

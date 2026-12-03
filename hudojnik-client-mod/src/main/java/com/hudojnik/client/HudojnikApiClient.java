@@ -131,9 +131,11 @@ public final class HudojnikApiClient {
         try {
             JsonObject obj = JsonParser.parseString(body).getAsJsonObject();
             String dispatched = getString(obj, "dispatched", "");
-            return dispatched.isBlank() ? "Команда отправлена" : "Отправлено: " + dispatched;
+            String state = getString(obj, "state", "accepted");
+            String prefix = "accepted".equals(state) ? "Принято: " : "Отправлено: ";
+            return dispatched.isBlank() ? "Команда принята ботом" : prefix + dispatched;
         } catch (Exception ignored) {
-            return "Команда отправлена";
+            return "Команда принята ботом";
         }
     }
 
