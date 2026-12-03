@@ -159,11 +159,12 @@ HUDOJNIK_ACTIONBAR=1 HUDOJNIK_CLOUD=1 HUDOJNIK_EMBED_MEMORY=1 HUDOJNIK_RUNTIME_M
 
 ```bash
 cd mindcraft-ce
-npx eslint src/agent/harness/*.js src/agent/harness/*.mjs src/voice/radio.js src/voice/bridge.js tests/harness_matrix.test.js
-node --test src/agent/harness/*.test.mjs tests/harness_matrix.test.js
+npm run lint:harness
+npm test
 ```
 
-Подробная техническая документация: [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) · [Архитектура Harness 3.0](mindcraft-ce/docs/harness/architecture.md)
+Сборка клиентского мода: `cd hudojnik-client-mod && ./gradlew build --no-daemon` (Windows: `.\gradlew.bat build --no-daemon`).
+Подробная техническая документация: [AGENTS.md](AGENTS.md) · [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) · [Архитектура Harness 3.0](mindcraft-ce/docs/harness/architecture.md) · [CI](.github/workflows/ci.yml)
 
 ---
 

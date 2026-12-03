@@ -2,9 +2,10 @@
 
 ## Общий контур
 
-```
-[Пакеты MC 26.3 + Звуки + Голос + Клиентский мод]
+```text
+Входящие события (Чат / Голос SVC / Клиентская панель Home / События мира)
         │
+        ├─> IntentEngine + player-config.js (права SPIDIDY vs PiDiDi, read-only без LLM)
         ├─> HearingEngine (0-based soundsArray, окклюзия)
         ├─> WorldEngine (observedFacts / staleObservations / assumptions)
         ├─> Control API (:8080 /api/hudojnik/*) <── hudojnik-client-mod (Home + HUD)
@@ -15,31 +16,25 @@
 [Быстрый слой выживания — без LLM]
         ReflexEngine <──> MotionArbiter <──> Safe Navigation & escapeWater
                 │              ▲
-                │ suspend      │ TASK lease
+                │ suspend()    │ LEASE (owner + token + epoch)
                 ▼              │
-[Понимание и планирование]     │
-        IntentEngine ──> ModelRouter (код -> Ollama chat/planner или CloudModelBridge)
-                │               ▲
-                ▼               │ ContextCompiler (статический префикс 8192 ctx)
-        IslandHarness (homeZone + стратег qwen3-coder:30b на 2–4 шага)
-        PreparationEngine ──> HybridPlanner (HTN + GOAP) <── AssetRegistry + ExperienceEngine
+[Единый контур задач и планирования]
+        GoalEngine / ModelRouter (scoped AbortController: chat / plan / embed)
                 │
                 ▼
-        AdaptiveExecutor + TaskMemory + ResourceReservation + SkillRegistry
+        HybridPlanner (HTN + GOAP) + PreparationEngine <── AssetRegistry + ExperienceEngine
                 │
                 ▼
-        Observability (JSONL без секретов) + HUD Status (цветной actionbar + survival-test.jsonl)
+        AdaptiveExecutor + TaskMemory + ResourceReservation + SkillRegistry (skill-actions.js)
+                │
+                ▼
+        Observability (JSONL без секретов) + HUD Status (actionbar + harness-status.json)
 ```
 
 ## Принцип интеграции в `mindcraft-ce`
-1. Точка подключения — `IslandHarness` (`src/agent/harness/controller.js`), который создаёт `HarnessRuntimeHub` (`src/agent/harness/runtime-hub.js`) и при спавне отправляет `veinminer:join` через `veinminer-guard.js`.
-2. HTTP API управления (`src/agent/harness/control-api.js`) монтируется в `src/mindcraft/mindserver.js` на `127.0.0.1:8080` и обслуживает клиентский Fabric-мод `hudojnik-client-mod` (localhost-only или `controlToken`).
-3. Все входящие реплики для агента с активным harness проходят через `Agent.handleMessage` (`src/agent/agent.js`), где до запуска старого конвейера отрабатывают:
-   - одиночный стоп (`"стой"`, `"стоп"`);
-   - составные команды (`"Стой, подойди ко мне"`);
-   - детерминированные read-only запросы (`инвентарь`, `дом`, `слух`, `личность`);
-   - управление домашней зоной (`отвяжи остров`, `перенеси базу сюда`, `выживай самостоятельно`);
-   - проверка прав (`SPIDIDY` vs `PiDiDi`).
-4. Двухуровневый ИИ: быстрые ответы на голос/чат идут через `CloudModelBridge` (`tooken` -> `openrouter` -> `gemini` -> стандартные API) или локальную `hudojnik-instruct`; долгое планирование развития базы и `intent === 'plan'` идут на локальную `qwen3-coder:30b`.
-5. Моды старого Mindcraft (`src/agent/modes.js`) подчинены `MotionArbiter`: например, `idle_staring` не вращает голову во время работы или рефлекса.
-6. Старые тесты `tests/*.test.js` без `IslandHarness` не тронуты и продолжают работать изолированно.
+1. **Единая сборка и точка запуска**: `IslandHarness` (`src/agent/harness/controller.js`) создаёт `HarnessRuntimeHub` (`src/agent/harness/runtime-hub.js`), подключает `MotionArbiter`, `HearingEngine`, `ReflexEngine`, `disableVeinminerForBot` и привязывает все игровые навыки через `createDefaultSkillActions` (`src/agent/harness/skill-actions.js`).
+2. **Единый исполнитель задач**: и ручные поручения владельца (`src/agent/harness/requests.js`), и автономные цели (`IslandHarness.step` + `GoalEngine`) строят план через `HybridPlanner` и выполняют его через `HarnessRuntimeHub.executeGoal()` -> `AdaptiveExecutor` + `SkillRegistry` + `MotionArbiter`.
+3. **Защита движения и отмена**: `MotionArbiter` проверяет токен и эпоху владельца (`isOwner`), обнуляет устаревшие токены при `release`/`stopAll`/`death`/`end`, прерывает `pathfinder`, `pvp`, `digging`, `fishing` и `collectBlock`. Старые режимы в `src/agent/modes.js` (`creeper_escape`, `self_preservation`, `self_defense`, `idle_staring`, `autoEat`) уступают управление `ReflexEngine` и `MotionArbiter`.
+4. **Чтение без прерывания работы**: `IntentEngine` и `readOnly()` отвечают на запросы инвентаря, статуса, построек и слуха без остановки текущей задачи и без искажения повторяющихся фактических ответов (`AntiRepeatFilter` с `allowRepeat: true`).
+5. **Разделение LLM и отмена**: `ModelRouter` управляет независимыми `AbortController` по ролям (`chat`, `plan`, `embed`). Отмена облачного запроса в `CloudModelBridge` не запускает резервную локальную модель.
+6. **Безопасность и ограничения**: права игроков централизованы в `src/agent/harness/player-config.js` (переопределяется через `bots/players.json` или `HUDOJNIK_OWNER`). `Control API` валидирует имена агентов (`^[A-Za-z0-9_]{1,16}$`), действия и всегда подставляет проверенного владельца. При работе на offline/cracked Minecraft-сервере для чувствительных операций рекомендуется локальная панель `Home` или локальный `Control API` с `MINDCRAFT_CONTROL_TOKEN`.

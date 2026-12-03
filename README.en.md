@@ -170,11 +170,12 @@ Press **`Home`** in Minecraft (rebindable in Controls):
 
 ```bash
 cd mindcraft-ce
-npx eslint src/agent/harness/*.js src/agent/harness/*.mjs src/voice/radio.js src/voice/bridge.js tests/harness_matrix.test.js
-node --test src/agent/harness/*.test.mjs tests/harness_matrix.test.js
+npm run lint:harness
+npm test
 ```
 
-Technical docs (Russian): [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) · [Harness 3.0 Architecture](mindcraft-ce/docs/harness/architecture.md)
+Fabric mod build: `cd hudojnik-client-mod && ./gradlew build --no-daemon` (Windows: `.\gradlew.bat build --no-daemon`).
+Technical docs: [AGENTS.md](AGENTS.md) · [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) · [Harness 3.0 Architecture](mindcraft-ce/docs/harness/architecture.md) · [CI](.github/workflows/ci.yml)
 
 ---
 
