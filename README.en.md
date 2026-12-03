@@ -13,7 +13,6 @@ Listens and replies in voice chat, builds and maintains a base autonomously, pro
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=for-the-badge&logo=python&logoColor=white)](#one-command-install)
 [![LLM](https://img.shields.io/badge/LLM-Qwen3%20%2B%20Cloud-7c3aed?style=for-the-badge)](#dual-tier-ai)
 
-[![Telegram Chat](https://img.shields.io/badge/Telegram%20Chat-Feedback%20%26%20Updates-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
 [![Donate](https://img.shields.io/badge/Support%20Project-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
 
 </div>
@@ -21,8 +20,8 @@ Listens and replies in voice chat, builds and maintains a base autonomously, pro
 ---
 
 > [!TIP]
-> **Ideas, bug reports, or questions?**  
-> Join our Telegram chat **[t.me/spididyanty](https://t.me/spididyanty)**! You can also support development via **[daLink](https://dalink.to/spidiksy)**.
+> **Ideas or bug reports?**  
+> Open an issue in **[GitHub Issues](https://github.com/SPIDIKSY/usatiyhudozhik/issues)**! You can also support development via **[daLink](https://dalink.to/spidiksy)**.
 
 ---
 
@@ -185,7 +184,6 @@ Technical docs (Russian): [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) · [H
 
 If you like Usatyi Hudojnik, leave a ⭐ on the repo or support the author!
 
-[![Telegram Chat](https://img.shields.io/badge/Telegram%20Chat-t.me%2Fspididyanty-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
 [![Donate](https://img.shields.io/badge/Donate%20via-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
 
 </div>

@@ -13,7 +13,6 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=for-the-badge&logo=python&logoColor=white)](#установка-в-1-команду)
 [![LLM](https://img.shields.io/badge/LLM-Qwen3%20%2B%20Cloud-7c3aed?style=for-the-badge)](#двухуровневый-ии)
 
-[![Telegram Chat](https://img.shields.io/badge/Telegram--чат-Вопросы%20и%20обновления-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
 [![Donate](https://img.shields.io/badge/Поддержать%20проект-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
 
 </div>
@@ -21,8 +20,8 @@
 ---
 
 > [!TIP]
-> **Есть идеи, нашли баг или хотите пообщаться?**  
-> Заходите в Telegram-чат **[t.me/spididyanty](https://t.me/spididyanty)**! Поддержать разработку можно через **[daLink](https://dalink.to/spidiksy)**.
+> **Есть идеи или нашли баг?**  
+> Открывайте Issue в **[GitHub Issues](https://github.com/SPIDIKSY/usatiyhudozhik/issues)**! Поддержать разработку можно через **[daLink](https://dalink.to/spidiksy)**.
 
 ---
 
@@ -174,7 +173,6 @@ node --test src/agent/harness/*.test.mjs tests/harness_matrix.test.js
 
 Если Усатый Художник оказался полезен — поставь ⭐ репозиторию или поддержи автора!
 
-[![Telegram Chat](https://img.shields.io/badge/Telegram--чат-t.me%2Fspididyanty-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
 [![Donate](https://img.shields.io/badge/Поддержать%20на-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
 
 </div>
