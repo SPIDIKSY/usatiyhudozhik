@@ -15,7 +15,6 @@ Listens and replies in voice chat, builds and maintains a base autonomously, pro
 
 [![Telegram Chat](https://img.shields.io/badge/Telegram%20Chat-Feedback%20%26%20Updates-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
 [![Donate](https://img.shields.io/badge/Support%20Project-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
-[![Antigravity RU](https://img.shields.io/badge/Another%20Project-Antigravity%20RU-6366f1?style=for-the-badge)](https://github.com/SPIDIKSY/antigravity-ru)
 
 </div>
 

@@ -15,7 +15,6 @@
 
 [![Telegram Chat](https://img.shields.io/badge/Telegram--чат-Вопросы%20и%20обновления-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
 [![Donate](https://img.shields.io/badge/Поддержать%20проект-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
-[![Antigravity RU](https://img.shields.io/badge/Второй%20проект-Antigravity%20RU-6366f1?style=for-the-badge)](https://github.com/SPIDIKSY/antigravity-ru)
 
 </div>
 
