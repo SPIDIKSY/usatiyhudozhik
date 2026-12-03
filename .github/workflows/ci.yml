@@ -15,6 +15,10 @@ jobs:
         working-directory: mindcraft-ce
     steps:
       - uses: actions/checkout@v4
+      - name: Install native build deps for gl/canvas on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxext-dev libgl1-mesa-dev libglu1-mesa-dev
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

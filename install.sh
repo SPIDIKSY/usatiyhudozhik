@@ -37,6 +37,7 @@ install_system_deps() {
       sudo apt-get update
       command -v git >/dev/null 2>&1 || sudo apt-get install -y git curl
       command -v python3 >/dev/null 2>&1 || sudo apt-get install -y python3 python3-venv python3-pip
+      sudo apt-get install -y pkg-config libx11-dev libxi-dev libxext-dev libgl1-mesa-dev libglu1-mesa-dev || true
       if ! has_node22; then
         curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
         sudo apt-get install -y nodejs
