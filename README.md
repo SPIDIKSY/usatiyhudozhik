@@ -1,33 +1,35 @@
 <div align="center">
 
+**🇷🇺 Русский** | **[🇬🇧 English](README.en.md)**
+
 # 🎨 Усатый Художник (`UsatyiHudojnik`)
 
-**Автономный ИИ-напарник для Minecraft 26.3 с живым голосом, защитой построек, долгосрочным планированием и клиентской панелью управления в игре.**
+**Автономный ИИ-напарник для Minecraft 26.3 с живым голосом, защитой построек, долгосрочным планированием и клиентским модом управления**  
+Слышит и отвечает в голосовом чате, сам развивает базу, не ломает чужое и управляется кнопкой **`Home`** прямо из игры.
 
-[![Minecraft](https://img.shields.io/badge/Minecraft-26.3%20Fabric-4caf50?style=flat-square)](#)
-[![Java](https://img.shields.io/badge/Java-25%20LTS-orange?style=flat-square)](#установка-одной-командой)
-[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square)](#установка-одной-командой)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)](#установка-одной-командой)
-[![Ollama](https://img.shields.io/badge/LLM-Qwen3%20%2B%20Cloud-7c3aed?style=flat-square)](#двухуровневый-ии)
+[![Minecraft](https://img.shields.io/badge/Minecraft-26.3%20Fabric-10b981?style=for-the-badge)](https://github.com/SPIDIKSY/usatiyhudozhik)
+[![Java](https://img.shields.io/badge/Java-25%20LTS-f97316?style=for-the-badge&logo=openjdk&logoColor=white)](#установка-в-1-команду)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](#установка-в-1-команду)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=for-the-badge&logo=python&logoColor=white)](#установка-в-1-команду)
+[![LLM](https://img.shields.io/badge/LLM-Qwen3%20%2B%20Cloud-7c3aed?style=for-the-badge)](#двухуровневый-ии)
+
+[![Telegram Chat](https://img.shields.io/badge/Telegram--чат-Вопросы%20и%20обновления-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
+[![Donate](https://img.shields.io/badge/Поддержать%20проект-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
+[![Antigravity RU](https://img.shields.io/badge/Второй%20проект-Antigravity%20RU-6366f1?style=for-the-badge)](https://github.com/SPIDIKSY/antigravity-ru)
 
 </div>
 
 ---
 
-## Что это такое
-
-**Усатый Художник** — это бот-напарник для сервера Minecraft **26.3**, который играет как живой друг:
-
-- **Слышит и говорит голосом** через Simple Voice Chat: распознаёт речь на видеокарте (**Faster Whisper Turbo**) и отвечает живым офлайн-голосом (**Piper TTS**, модель `ru_RU-denis-medium`, с резервом на Silero).
-- **Управляется прямо из игры** через клиентский Fabric-мод на клавишу **`Home`** — серверный мод не нужен, права OP боту выдавать не требуется.
-- **Сам выживает и развивает базу**: рубит дерево, добывает камень/уголь/железо, рыбачит, ставит верстак, печь, сундук и факелы, строит укрытие, сажает саженцы и защищается от мобов.
-- **Не ломает чужое и не читерит**: строит и обустраивается в домашней зоне (`homeZone`), оберегает постройки через SQLite-реестр и штатно отключает серверный VeinMiner (`veinminer:join`), чтобы копать по одному блоку.
+> [!TIP]
+> **Есть идеи, нашли баг или хотите пообщаться?**  
+> Заходите в Telegram-чат **[t.me/spididyanty](https://t.me/spididyanty)**! Поддержать разработку можно через **[daLink](https://dalink.to/spidiksy)**.
 
 ---
 
-## Установка одной командой
+## Установка в 1 команду
 
-Скрипт сам проверит и при необходимости установит **Java 25 JDK** (для сборки клиентского мода Minecraft 26.3), **Node.js 22+**, **Python 3**, зависимости, скачает голосовой пакет, соберёт `.jar` мода и подготовит модели в **Ollama**.
+Установщик работает на **Windows, Linux и macOS**. Сам проверит и при необходимости поставит **Java 25 JDK** (обязательно для клиентского мода Minecraft 26.3), **Node.js 22+**, **Python 3**, зависимости, скачает голосовой пакет, соберёт `.jar` мода и настроит модели в **Ollama**.
 
 ### Windows (PowerShell)
 
@@ -42,43 +44,59 @@ curl -fsSL https://raw.githubusercontent.com/SPIDIKSY/usatiyhudozhik/main/instal
 ```
 
 <details>
-<summary>Если репозиторий уже скачан или нужны флаги установки (нажми, чтобы раскрыть)</summary>
+<summary><b>Установка вручную с флагами (если репозиторий уже скачан или нужно сразу закинуть мод в лаунчер)</b></summary>
+<br>
 
-```powershell
-# Клонировать вручную и установить
+```bash
 git clone https://github.com/SPIDIKSY/usatiyhudozhik.git
 cd usatiyhudozhik
-
-# Windows (сразу скопирует собранный мод в папку mods лаунчера)
-.\install.ps1 -ModsDir "C:\Users\<ИМЯ>\AppData\Roaming\ModrinthApp\profiles\<ПРОФИЛЬ>\mods"
-
-# Linux / macOS (можно выборочно пропускать этапы)
-bash install.sh --mods-dir ~/.local/share/ModrinthApp/profiles/<ПРОФИЛЬ>/mods
-node scripts/install.mjs --skip-voice --skip-ollama
 ```
 
-Доступные флаги для `scripts/install.mjs`:
-- `--mods-dir <путь>` — сразу скопировать `hudojnik-control-1.0.0.jar` в папку `mods` клиента Fabric 26.3;
-- `--skip-voice` — пропустить Python `.venv` и загрузку голосовой модели Piper;
-- `--skip-mod` — пропустить Gradle-сборку клиентского мода;
-- `--skip-ollama` — пропустить загрузку моделей Ollama;
+**Windows (сразу скопирует `.jar` мода в ваш профиль Modrinth / Prism / Minecraft):**
+```powershell
+.\install.ps1 -ModsDir "C:\Users\<ИМЯ>\AppData\Roaming\ModrinthApp\profiles\<ПРОФИЛЬ>\mods"
+```
+
+**Linux / macOS:**
+```bash
+bash install.sh --mods-dir ~/.local/share/ModrinthApp/profiles/<ПРОФИЛЬ>/mods
+```
+
+Дополнительные флаги `node scripts/install.mjs`:
+- `--mods-dir <путь>` — сразу скопировать собранный `hudojnik-control-1.0.0.jar` в папку `mods`;
+- `--skip-voice` — пропустить установку Python `.venv` и голосовой модели;
+- `--skip-mod` — пропустить сборку Fabric-мода;
+- `--skip-ollama` — пропустить скачивание моделей Ollama;
 - `--force-npm` — принудительно переустановить `node_modules`.
 
 </details>
 
 ---
 
-## Быстрый старт
+## Что умеет Усатый Художник
 
-1. **Сервер в настройках бота:** проверь `host` и `port` в [mindcraft-ce/settings.js](mindcraft-ce/settings.js).
-2. **Ключи ИИ (необязательно):** если хочешь быстрые ответы через облако (`Tooken` / `OpenRouter` / `Gemini`), заполни [mindcraft-ce/keys.json](mindcraft-ce/keys.example.json) (установщик создаёт `keys.json` из шаблона; файл в `.gitignore`). Без ключей бот работает полностью локально через Ollama.
-3. **Клиентский мод:** положи собранный `hudojnik-client-mod/build/libs/hudojnik-control-1.0.0.jar` в папку `mods` твоего клиента Fabric 26.3 (`SPIDIDY`).
-4. **Запуск бота:**
+| Возможность | Как работает |
+|---|---|
+| **Живой голос и слух** | Слышит через Simple Voice Chat, распознаёт речь на GPU (`Faster Whisper Turbo`) и говорит живым офлайн-голосом `Piper TTS` (`ru_RU-denis-medium`, с резервом на Silero). Останавливается на полуслове по команде «Стоп!». |
+| **Клиентская панель (`Home`)** | Отдельный Fabric-мод на клиенте `SPIDIDY` без модов на сервере и без выдачи OP боту. Цветной верхний HUD и кнопки управления в один клик. |
+| **Двухуровневый ИИ** | Быстрый диалог — через облачный каскад или `hudojnik-instruct` (`qwen3:4b-instruct`), долгое планирование базы — локальная `qwen3-coder:30b` на 2–4 шага вперёд. |
+| **Память и учёт построек** | База `SQLite + FTS5 + EmbeddingGemma` помнит события, постройки (`AssetRegistry`) и прогресс добычи даже после поломки кирки. |
+| **Защита территории и VeinMiner** | Домашняя зона (`homeZone`) задаёт место для стройки; чужие постройки защищены, а серверный VeinMiner отключается штатным handshake-пакетом `veinminer:join`. |
+| **Рефлексы без задержек** | Мгновенно отбегает от шипящего крипера (по зрению и 26.3-звуку даже сквозь стену), выбирается из лавы/воды и не бьёт камень рукой. |
+
+---
+
+## Быстрый запуск
+
+1. **Сервер:** укажи `host` и `port` в [mindcraft-ce/settings.js](mindcraft-ce/settings.js).
+2. **Ключи ИИ (по желанию):** установщик создаст [mindcraft-ce/keys.json](mindcraft-ce/keys.example.json) из шаблона — при желании впиши туда ключи (`Tooken` / `OpenRouter` / `Gemini`), либо запускай полностью офлайн (`HUDOJNIK_CLOUD=0`).
+3. **Клиентский мод:** скопируй `hudojnik-client-mod/build/libs/hudojnik-control-1.0.0.jar` в папку `mods` клиента Fabric 26.3.
+4. **Старт бота:**
 
 ```powershell
 cd mindcraft-ce
 $env:HUDOJNIK_ACTIONBAR='1'
-$env:HUDOJNIK_CLOUD='1'          # поставь '0' для полностью офлайн-режима
+$env:HUDOJNIK_CLOUD='1'          # '0' для полностью локального режима
 $env:HUDOJNIK_EMBED_MEMORY='1'
 $env:HUDOJNIK_RUNTIME_METRICS='1'
 node main.js
@@ -93,33 +111,20 @@ HUDOJNIK_ACTIONBAR=1 HUDOJNIK_CLOUD=1 HUDOJNIK_EMBED_MEMORY=1 HUDOJNIK_RUNTIME_M
 
 ## Управление в игре (`Home`)
 
-После запуска клиента Minecraft с модом в верхнем левом углу появится цветная плашка статуса Усатого. Нажми **`Home`**, чтобы открыть панель:
+Нажми **`Home`** в Minecraft (клавишу можно сменить в настройках управления):
 
-| Элемент | Что делает |
+| Кнопка / элемент | Действие |
 |---|---|
-| **Статус, HP, голод, база** | Живые данные с бота (`red` опасность, `yellow` думает/слушает, `green` работает, `aqua` ждёт, `gray` пауза) |
-| **Стоп / Ко мне / Иди за мной** | Мгновенно останавливает бота, подзывает или включает сопровождение |
-| **Телепорт сюда** | Отправляет `/tp UsatyiHudojnik @s` прямо от клиента владельца |
-| **Вкл. / Пауза автономки** | Запускает или ставит на паузу самостоятельное развитие базы |
-| **База здесь (33x33) / Отвязать базу** | Переносит домашнюю зону под ноги `SPIDIDY` или снимает старую привязку |
-| **Строка приказа + Отправить** | Любая команда обычным русским текстом (автофокус сразу при открытии) |
-
-Голосом и в чате команды работают без `!`: `стой`, `подойди ко мне`, `иди за мной`, `выживай самостоятельно`, `отвяжи остров`, `перенеси базу сюда`, `что в инвентаре?`, `сделай каменную кирку`.
+| **Статус, HP, голод, база** | Показывает состояние и цвет (`red` опасность, `yellow` думает/слушает, `green` работает, `aqua` ждёт, `gray` пауза) |
+| **Стоп / Ко мне / Иди за мной** | Немедленная остановка, подход к игроку или сопровождение |
+| **Телепорт сюда** | Выполняет `/tp UsatyiHudojnik @s` со стороны клиента владельца |
+| **Вкл. / Пауза автономки** | Запускает или приостанавливает самостоятельное развитие базы |
+| **База здесь (33x33) / Отвязать базу** | Назначает новую домашнюю зону вокруг `SPIDIDY` или снимает старую привязку |
+| **Строка приказа** | Свободный текст на русском (автофокус сразу при открытии окна) |
 
 ---
 
-## Двухуровневый ИИ
-
-| Контур | Модель | Зачем |
-|---|---|---|
-| **Мгновенный код (0 мс)** | `IntentEngine`, `ReflexEngine`, `MotionArbiter` | Стоп, составные команды (`"Стой, подойди"`), криперы по звуку/зрению, выход из лавы и воды, защита от добычи рукой и срабатывания VeinMiner |
-| **Быстрый диалог и команды** | `CloudModelBridge` (`Tooken` / `OpenRouter` / `Gemini`) -> `ollama/hudojnik-instruct` | Короткие живые ответы в голосовой чат и разбор поручений без задержек |
-| **Долгое планирование базы** | `ollama/qwen3-coder:30b` (`OllamaRuntime.plan()`) | Раз в ~1.5 минуты строит цепочку из 2–4 шагов развития вперёд с учётом времени суток, инвентаря и прогресса дома |
-| **Память (SQLite + FTS5)** | `ollama/embeddinggemma` | Гибридный поиск воспоминаний и реестр построек в `cognition.sqlite` |
-
----
-
-## Структура проекта и связи
+## Архитектура и структура
 
 ```text
 [Клиент SPIDIDY (Fabric 26.3 + Java 25)]
@@ -142,22 +147,35 @@ HUDOJNIK_ACTIONBAR=1 HUDOJNIK_CLOUD=1 HUDOJNIK_EMBED_MEMORY=1 HUDOJNIK_RUNTIME_M
        └─ memory-engine.js + asset-registry.js + status.js (SQLite + actionbar)
 ```
 
-| Папка | Назначение |
+| Папка / файл | Назначение |
 |---|---|
-| [`mindcraft-ce/`](mindcraft-ce/) | Ядро бота, когнитивный контур **Harness 3.0**, локальный HTTP API управления |
-| [`hudojnik-client-mod/`](hudojnik-client-mod/) | Клиентский Fabric-мод 26.3 (`Home`-панель и верхний HUD) |
+| [`mindcraft-ce/`](mindcraft-ce/) | Ядро бота, контур **Harness 3.0** и HTTP API управления |
+| [`hudojnik-client-mod/`](hudojnik-client-mod/) | Клиентский Fabric-мод 26.3 (`Home`-панель и HUD) |
 | [`voice/`](voice/) | Голосовой движок Python (`Faster Whisper Turbo` + `Piper TTS` + `Silero TTS`) |
 | [`VoiceTest/`](VoiceTest/) | Клиентский мост Simple Voice Chat для Mineflayer |
-| [`scripts/install.mjs`](scripts/install.mjs) | Кроссплатформенный установщик (Windows / Linux / macOS) |
+| [`scripts/install.mjs`](scripts/install.mjs) | Единый установщик для Windows, Linux и macOS |
 
 ---
 
-## Проверки и тесты
+## Проверки и документация
 
-```powershell
+```bash
 cd mindcraft-ce
 npx eslint src/agent/harness/*.js src/agent/harness/*.mjs src/voice/radio.js src/voice/bridge.js tests/harness_matrix.test.js
 node --test src/agent/harness/*.test.mjs tests/harness_matrix.test.js
 ```
 
-Подробная техническая документация: [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) и [mindcraft-ce/docs/harness/architecture.md](mindcraft-ce/docs/harness/architecture.md).
+Подробная техническая документация: [mindcraft-ce/AGENTS.md](mindcraft-ce/AGENTS.md) · [Архитектура Harness 3.0](mindcraft-ce/docs/harness/architecture.md)
+
+---
+
+<div align="center">
+
+### ❤️ Поддержать проект
+
+Если Усатый Художник оказался полезен — поставь ⭐ репозиторию или поддержи автора!
+
+[![Telegram Chat](https://img.shields.io/badge/Telegram--чат-t.me%2Fspididyanty-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/spididyanty)
+[![Donate](https://img.shields.io/badge/Поддержать%20на-daLink-8b5cf6?style=for-the-badge&logo=heart&logoColor=white)](https://dalink.to/spidiksy)
+
+</div>
