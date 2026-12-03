@@ -32,7 +32,13 @@ export class TaskMemory {
 
     saveTask(taskState, now = Date.now()) {
         if (!taskState?.taskId) throw new Error('taskState.taskId is required');
-        const payload = JSON.stringify(taskState);
+        const createdAt = Number.isFinite(taskState.createdAt) ? taskState.createdAt : now;
+        const normalized = {
+            ...taskState,
+            createdAt,
+            updatedAt: now,
+        };
+        const payload = JSON.stringify(normalized);
         this.db.prepare(`
             INSERT INTO task_working_state (task_id, namespace, goal, status, state_json, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -42,23 +48,29 @@ export class TaskMemory {
                 state_json = excluded.state_json,
                 updated_at = excluded.updated_at
         `).run(
-            taskState.taskId,
+            normalized.taskId,
             this.namespace,
-            String(taskState.goal || ''),
-            String(taskState.status || 'running'),
+            String(normalized.goal || ''),
+            String(normalized.status || 'running'),
             payload,
-            taskState.createdAt || now,
+            createdAt,
             now
         );
+        return normalized;
     }
 
     loadTask(taskId) {
         const row = this.db.prepare(
-            'SELECT state_json FROM task_working_state WHERE task_id = ? AND namespace = ?'
+            'SELECT state_json, created_at, updated_at FROM task_working_state WHERE task_id = ? AND namespace = ?'
         ).get(taskId, this.namespace);
         if (!row) return null;
         try {
-            return JSON.parse(row.state_json);
+            const parsed = JSON.parse(row.state_json);
+            return {
+                ...parsed,
+                createdAt: Number.isFinite(row.created_at) ? row.created_at : parsed.createdAt,
+                updatedAt: row.updated_at,
+            };
         } catch {
             return null;
         }
@@ -66,13 +78,18 @@ export class TaskMemory {
 
     getActiveTask() {
         const row = this.db.prepare(`
-            SELECT state_json FROM task_working_state
+            SELECT state_json, created_at, updated_at FROM task_working_state
             WHERE namespace = ? AND status IN ('running', 'suspended')
             ORDER BY updated_at DESC LIMIT 1
         `).get(this.namespace);
         if (!row) return null;
         try {
-            return JSON.parse(row.state_json);
+            const parsed = JSON.parse(row.state_json);
+            return {
+                ...parsed,
+                createdAt: Number.isFinite(row.created_at) ? row.created_at : parsed.createdAt,
+                updatedAt: row.updated_at,
+            };
         } catch {
             return null;
         }
@@ -86,6 +103,7 @@ export class TaskMemory {
             taskId: task.taskId,
             goal: task.goal,
             status: task.status,
+            updatedAt: task.updatedAt,
             step: current ? `${current.skillId}(${current.progress || 0}/${current.targetCount || 1})` : null,
             stackDepth: task.stack?.length || 0,
         };

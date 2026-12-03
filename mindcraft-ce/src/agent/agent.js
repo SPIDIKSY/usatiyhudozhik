@@ -152,6 +152,14 @@ export class Agent {
               
                 this._setupEventHandlers(save_data, init_message);
                 this.startEvents();
+                if (settings.load_memory !== false) {
+                    const restoreTimer = setTimeout(() => {
+                        void this.harness?.maybeRestorePersistedTask?.().catch((err) => {
+                            console.warn('[Harness restore]', err?.message || err);
+                        });
+                    }, 1500);
+                    restoreTimer.unref?.();
+                }
               
                 if (!load_mem) {
                     if (settings.task) {
@@ -370,7 +378,7 @@ export class Agent {
         if (!self_prompt && !from_other_bot) { // from user, check for forced commands
             const user_command_name = containsCommand(message);
             if (user_command_name) {
-                if(source!=='SPIDIDY')return false;
+                if(!isOwnerUsername(source))return false;
                 if(this.harness?.state.region && ['!newAction','!goal','!setMode','!digDown','!attackPlayer','!useOn'].includes(user_command_name)){await this.routeResponse(source,'Сначала отключи режим острова.');return false;}
                 if (!commandExists(user_command_name)) {
                     this.routeResponse(source, `Command '${user_command_name}' does not exist.`);
@@ -435,7 +443,7 @@ export class Agent {
             let command_name = containsCommand(res);
 
             if (command_name) { // contains query or command
-                if(this.harness && !self_prompt && source!=='SPIDIDY'){this.routeResponse(source,'Не командуй.');break;}
+                if(this.harness && !self_prompt && !isOwnerUsername(source)){this.routeResponse(source,'Не командуй.');break;}
                 if(this.harness?.state.region&&['!newAction','!goal','!setMode','!digDown','!attackPlayer','!useOn'].includes(command_name)){this.history.add('system','Island policy blocks this command.');continue;}
                 res = truncCommandMessage(res); // everything after the command is ignored
                 // Don't say or remember unverified claims attached to actions.

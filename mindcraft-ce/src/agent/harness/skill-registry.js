@@ -13,6 +13,8 @@ export class SkillRegistry {
             domain: def.domain || 'general',
             requiredTools: Array.isArray(def.requiredTools) ? def.requiredTools : [],
             sideEffects: Array.isArray(def.sideEffects) ? def.sideEffects : [],
+            counted: typeof def.counted === 'function' ? def.counted : Boolean(def.counted),
+            longRunning: Boolean(def.longRunning),
             timeoutMs: Number.isFinite(def.timeoutMs) ? def.timeoutMs : 120000,
             canExecute: typeof def.canExecute === 'function' ? def.canExecute : () => ({ ok: true }),
             rollback: typeof def.rollback === 'function' ? def.rollback : null,
@@ -27,6 +29,12 @@ export class SkillRegistry {
 
     has(id) {
         return this.skills.has(id);
+    }
+
+    isCounted(id, args = {}) {
+        const skill = this.get(id);
+        if (!skill) return false;
+        return typeof skill.counted === 'function' ? Boolean(skill.counted(args)) : Boolean(skill.counted);
     }
 
     list(domain = null) {
@@ -90,6 +98,7 @@ export function registerDefaultSkills(registry, actions = {}) {
             id: 'gather_block',
             nameRu: 'Добыча блока',
             domain: 'gather',
+            counted: true,
             timeoutMs: 180000,
             sideEffects: ['world_modify', 'inventory_gain'],
             canExecute: (ctx, args) => {
@@ -107,6 +116,7 @@ export function registerDefaultSkills(registry, actions = {}) {
             id: 'craft_item',
             nameRu: 'Крафт предмета',
             domain: 'craft',
+            counted: true,
             timeoutMs: 90000,
             sideEffects: ['inventory_consume', 'inventory_gain'],
             canExecute: (_ctx, args) => (args?.item ? { ok: true } : { ok: false, reason: 'missing_item' }),
@@ -116,6 +126,7 @@ export function registerDefaultSkills(registry, actions = {}) {
             id: 'smelt_item',
             nameRu: 'Плавка в печи',
             domain: 'craft',
+            counted: true,
             timeoutMs: 180000,
             sideEffects: ['inventory_consume', 'inventory_gain'],
             canExecute: (_ctx, args) => (args?.item ? { ok: true } : { ok: false, reason: 'missing_item' }),
@@ -148,6 +159,7 @@ export function registerDefaultSkills(registry, actions = {}) {
             id: 'give_to_player',
             nameRu: 'Передача предметов игроку',
             domain: 'social',
+            counted: (args) => !args?.all,
             timeoutMs: 60000,
             sideEffects: ['inventory_give'],
             canExecute: (_ctx, args) => ((args?.all || args?.item) ? { ok: true } : { ok: false, reason: 'missing_item' }),
@@ -183,6 +195,7 @@ export function registerDefaultSkills(registry, actions = {}) {
             id: 'store_in_chest',
             nameRu: 'Складирование в сундук',
             domain: 'storage',
+            counted: (args) => Boolean(args?.item && Number.isFinite(args?.count) && args.count > 0),
             timeoutMs: 60000,
             sideEffects: ['inventory_store'],
             run: (ctx, args) => (actions.storeInChest ? actions.storeInChest(ctx, args) : { ok: false, status: 'not_bound', reason: 'not_bound' }),
@@ -234,6 +247,7 @@ export function registerDefaultSkills(registry, actions = {}) {
             id: 'follow_player',
             nameRu: 'Сопровождение игрока',
             domain: 'social',
+            longRunning: true,
             timeoutMs: 1800000,
             run: (ctx, args) => (actions.followPlayer ? actions.followPlayer(ctx, args) : { ok: false, status: 'not_bound', reason: 'not_bound' }),
         },

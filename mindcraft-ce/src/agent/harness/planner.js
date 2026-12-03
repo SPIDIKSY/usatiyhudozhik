@@ -45,7 +45,7 @@ export class HybridPlanner {
             if (planks < 32) {
                 const needLogs = Math.ceil((32 - planks) / 4);
                 steps.push({ skillId: 'gather_block', args: { target: 'oak_log', count: needLogs }, targetCount: needLogs });
-                steps.push({ skillId: 'craft_item', args: { item: 'oak_planks', count: 32 - planks } });
+                steps.push({ skillId: 'craft_item', args: { item: 'oak_planks', count: 32 - planks }, targetCount: 32 - planks });
             }
             reservations.oak_planks = 32;
             steps.push({ skillId: 'build_shelter', args: { mode: 'create', name: goalSpec.name || 'Дом художника' } });
@@ -72,6 +72,7 @@ export class HybridPlanner {
                 steps.push({
                     skillId: 'give_to_player',
                     args: { player: goalSpec.giveTo, item: goalSpec.outputItem || target, count },
+                    targetCount: count,
                     idempotentKey: `give:${goalSpec.taskId || target}:${goalSpec.giveTo}:${goalSpec.outputItem || target}:${count}`,
                 });
             }
@@ -105,14 +106,16 @@ export class HybridPlanner {
         if (type === 'craft') {
             const item = goalSpec.item;
             const count = Math.max(1, Number(goalSpec.count) || 1);
-            steps.push({ skillId: 'craft_item', args: { item, count }, targetCount: 1 });
+            steps.push({ skillId: 'craft_item', args: { item, count }, targetCount: count });
             return { ok: true, strategy: 'htn_craft', steps, tempInfra, reservations, notes };
         }
 
         if (type === 'give' || type === 'give_all') {
+            const count = Math.max(1, Number(goalSpec.count) || 1);
             steps.push({
                 skillId: 'give_to_player',
-                args: type === 'give_all' ? { player: goalSpec.player, all: true } : { player: goalSpec.player, item: goalSpec.item, count: goalSpec.count || 1 },
+                args: type === 'give_all' ? { player: goalSpec.player, all: true } : { player: goalSpec.player, item: goalSpec.item, count },
+                targetCount: type === 'give_all' ? 1 : count,
                 idempotentKey: `give:${goalSpec.taskId || Date.now()}:${goalSpec.player}:${type === 'give_all' ? 'all' : goalSpec.item}`,
             });
             return { ok: true, strategy: 'htn_give', steps, tempInfra, reservations, notes };
@@ -150,7 +153,7 @@ export class HybridPlanner {
 
         if (type === 'follow') {
             steps.push({ skillId: 'follow_player', args: { player: goalSpec.player } });
-            return { ok: true, strategy: 'htn_follow', steps, tempInfra, reservations, notes };
+            return { ok: true, strategy: 'htn_follow', steps, tempInfra, reservations, notes, maxDurationMs: 1800000 };
         }
 
         if (type === 'explore') {

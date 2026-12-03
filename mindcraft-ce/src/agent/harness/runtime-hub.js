@@ -23,6 +23,7 @@ import { Observability } from './observability.js';
 import { CloudModelBridge } from './cloud-bridge.js';
 import { VoiceRadioManager } from '../../voice/radio.js';
 import { disableVeinminerForBot } from './veinminer-guard.js';
+import { getPrimaryOwner } from './player-config.js';
 
 export class HarnessRuntimeHub {
     constructor(agent, options = {}) {
@@ -120,10 +121,21 @@ export class HarnessRuntimeHub {
             observability: this.observability,
         });
         this.voiceRadio = null;
+        this._deathBot = null;
+        this._deathHandler = null;
     }
 
     attachBot(bot) {
         if (!bot) return;
+        if (this._deathBot && this._deathBot !== bot && this._deathHandler) {
+            this._deathBot.off?.('death', this._deathHandler);
+            this._deathBot.removeListener?.('death', this._deathHandler);
+            this._deathBot = null;
+            this._deathHandler = null;
+            this.hearing.detach();
+            this.reflexEngine.detach();
+            this.motionArbiter.detachBot();
+        }
         this.hearing.bot = bot;
         this.worldEngine.bot = bot;
         this.motionArbiter.attachBot(bot);
@@ -131,9 +143,9 @@ export class HarnessRuntimeHub {
         this.hearing.attach();
         this.reflexEngine.attach();
         disableVeinminerForBot(bot);
-        if (typeof bot.on === 'function' && !this._deathHooked) {
-            this._deathHooked = true;
-            bot.on('death', () => {
+        if (typeof bot.on === 'function' && this._deathBot !== bot) {
+            this._deathBot = bot;
+            this._deathHandler = () => {
                 const pos = bot.entity?.position;
                 if (pos) {
                     const dim = bot.game?.dimension || 'overworld';
@@ -143,11 +155,14 @@ export class HarnessRuntimeHub {
                         { dimension: dim, x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) }
                     );
                 }
-            });
+            };
+            bot.on('death', this._deathHandler);
         }
-        if (bot.voicechat) {
+        if (bot.voicechat && !this.voiceRadio) {
             this.voiceRadio = new VoiceRadioManager(bot);
             void this.voiceRadio.ensureRadioChannel();
+        } else if (this.voiceRadio) {
+            this.voiceRadio.bot = bot;
         }
         bot.harness3 = this;
     }
@@ -209,6 +224,40 @@ export class HarnessRuntimeHub {
         return { handled: false, classified };
     }
 
+    _buildTaskMeta(overrides = {}) {
+        const bot = this.agent?.bot;
+        return {
+            worldIdentity: overrides.worldIdentity ?? bot?.worldIdentity ?? this.agent?.harness?.state?.worldIdentity ?? null,
+            dimension: overrides.dimension ?? bot?.game?.dimension ?? null,
+            owner: overrides.owner ?? getPrimaryOwner(),
+            region: overrides.region !== undefined ? overrides.region : (this.agent?.harness?.state?.region || bot?.hudojnikRegion || null),
+        };
+    }
+
+    isWorldReadyForRestore() {
+        const bot = this.agent?.bot;
+        if (!bot?.entity?.position) return false;
+        if (bot.isAlive === false) return false;
+        if (typeof bot.blockAt === 'function' && !bot.blockAt(bot.entity.position.floored())) {
+            return false;
+        }
+        return true;
+    }
+
+    async restorePersistedTask(ctx = {}) {
+        if (ctx.requireWorldReady !== false && this.agent?.bot && !this.isWorldReadyForRestore()) {
+            return null;
+        }
+        if (this.reflexEngine?.activeReflex || this.executor?.activeTask || ctx.manualActive) {
+            return null;
+        }
+        const expectedMeta = this._buildTaskMeta(ctx.expectedMeta || {});
+        return await this.executor.resumePersistedTask({
+            ...ctx,
+            expectedMeta,
+        });
+    }
+
     async executeGoal(taskId, goalText, goalSpec, ctx = {}) {
         const startedAt = Date.now();
         const world = this.worldEngine.capture();
@@ -226,7 +275,9 @@ export class HarnessRuntimeHub {
                 taskId,
             };
         }
-        const res = await this.executor.executePlan(taskId, goalText, plan, ctx);
+        const meta = this._buildTaskMeta(ctx.meta || {});
+        const priority = ctx.priority || (String(taskId || '').startsWith('island-') ? 'autonomous' : 'manual');
+        const res = await this.executor.executePlan(taskId, goalText, plan, { ...ctx, priority, meta });
         this.experienceEngine.recordOutcome(goalSpec?.type || 'generic', plan.strategy || 'default', {
             ok: res.ok,
             durationMs: Date.now() - startedAt,
@@ -257,6 +308,17 @@ export class HarnessRuntimeHub {
     }
 
     dispose() {
+        this.modelRouter.cancelScope('plan', 'runtime_disposed');
+        this.modelRouter.cancelScope('chat', 'runtime_disposed');
+        this.executor.cancel('runtime_disposed');
+        this.motionArbiter.stopAll('runtime_disposed');
+        this.motionArbiter.detachBot();
+        if (this._deathBot && this._deathHandler) {
+            this._deathBot.off?.('death', this._deathHandler);
+            this._deathBot.removeListener?.('death', this._deathHandler);
+            this._deathBot = null;
+            this._deathHandler = null;
+        }
         this.hearing.detach();
         this.reflexEngine.detach();
         void this.voiceRadio?.leaveRadioChannel?.();
