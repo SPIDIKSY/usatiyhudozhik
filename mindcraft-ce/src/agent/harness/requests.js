@@ -1,57 +1,364 @@
-import {writeFileSync,renameSync,mkdirSync,readFileSync} from 'node:fs';
-import {inventory,count,normalizeIntent} from './policy.js';
-import {gather,ensureItem,giveAll,plantOne,woodTypes,houseProgress,plannedHouse,buildHouseStep} from './scenarios.js';
-import {allowedAt} from './territory.js';
-import {itemLabel} from './narration.js';
+import { writeFileSync, renameSync, mkdirSync, readFileSync } from 'node:fs';
+import { inventory, count, normalizeIntent } from './policy.js';
+import { houseProgress, woodTypes } from './scenarios.js';
+import { itemLabel } from './narration.js';
 import * as skills from '../library/skills.js';
-import {isActiveThreat} from '../../utils/mob-policy.js';
-import {toolResult} from '../tool_result.js';
-import {classify,localPlan,validatePlan,planAllowed,stepLabel} from './request-policy.js';
-import { escapeWater, navigateSafely } from './navigation.js';
-import pf from 'mineflayer-pathfinder';
-const owner='SPIDIDY', wait=ms=>new Promise(r=>setTimeout(r,ms));
-const ok=(yes,text)=>toolResult(yes?'ok':'blocked',text);
-const badFood=new Set(['rotten_flesh','spider_eye','poisonous_potato','pufferfish','chicken']);
-export const safeFood=b=>b.inventory.items().find(i=>b.registry.foodsByName?.[i.name]&&!badFood.has(i.name));
-export async function eat(b){if(b.food>=20)return ok(true,'Я пока сытый.');const f=safeFood(b);if(!f)return ok(false,'Нет безопасной еды.');const before=b.food;await skills.consume(b,f.name);return ok(b.food>before,b.food>before?'Поел.':'Не удалось поесть.');}
-const file=a=>`./bots/${a.name}/request-state.json`;
-function save(a,g){try{mkdirSync(`./bots/${a.name}`,{recursive:true});writeFileSync(file(a)+'.tmp',JSON.stringify(g,null,2));renameSync(file(a)+'.tmp',file(a));}catch(e){console.warn('[Request save]',e.message);}}
-function previous(a){try{return JSON.parse(readFileSync(file(a),'utf8'));}catch{return null;}}
-export const isWork=k=>['task','build','move','hit','jump'].includes(k);
-function snapshot(a){return {health:a.bot.health,food:a.bot.food,inventory:inventory(a.bot),lastVerified:previous(a)?.results?.slice(-3)||[],action:a.actions.currentActionLabel,island:a.harness.state.region?{active:a.harness.state.enabled,house:houseProgress(a.bot,a.harness.state.house)}:null};}
-export async function readOnly(a,source,text,k){
- if(k==='identity')return 'Я Усатый Художник.';
- if(k==='friend')return 'Пидиди — мой пёс. Ну, по нашей шутке.';
- if(k==='status')return a.activeGoal?`${a.activeGoal.label}, шаг ${a.activeGoal.index+1} из ${a.activeGoal.steps.length}.`:a.harness.state.region?a.harness.status:'Пока ничего не делаю.';
- if(k==='last'){const p=previous(a);return p?`Последнее поручение: ${p.request}. Состояние: ${p.status}.`:'Поручений пока нет.';}
- if(k==='inventory'){const inv=inventory(a.bot),t=normalizeIntent(text);let entries=Object.entries(inv);if(/дерев|бревн|бревен|древесин/.test(t))entries=entries.filter(([n])=>n.endsWith('_log'));else if(/доск/.test(t))entries=entries.filter(([n])=>n.endsWith('_planks'));else if(/кирк/.test(t))entries=entries.filter(([n])=>n.endsWith('_pickaxe'));else if(/топор/.test(t))entries=entries.filter(([n])=>n.endsWith('_axe'));if(/берез/.test(t))entries=entries.filter(([n])=>n.startsWith('birch_'));return entries.length?entries.slice(0,12).map(([n,v])=>`${itemLabel(n)} — ${v}`).join(', ')+(entries.length>12?`. И ещё ${entries.length-12} видов.`:'.'):'Такого нет в рюкзаке.';}
- if(k==='note'&&source===owner){const note=String(text).replace(/^(?:усатый[, ]+)?запомни[ ,:—-]+/iu,'').trim().slice(0,200);if(!note)return 'Что запомнить?';const notes=String(a.history.memory||'').split('\n').filter(x=>x.startsWith('SPIDIDY: '));if(!notes.includes('SPIDIDY: '+note))notes.push('SPIDIDY: '+note);while(notes.join('\n').length>1800&&notes.length)notes.shift();a.history.memory=notes.join('\n');await a.history.save();a.harness?.runtime?.memoryEngine?.remember({kind:'semantic',key:'note:'+Date.now(),content:`SPIDIDY попросил запомнить: ${note}`,source:'dialogue',confidence:1.0});return 'Запомнил.';}
- return null;
+import { isActiveThreat } from '../../utils/mob-policy.js';
+import { toolResult } from '../tool_result.js';
+import { classify, localPlan, validatePlan, planAllowed, stepLabel } from './request-policy.js';
+import { getPrimaryOwner, isOwnerUsername } from './player-config.js';
+import { MOTION_PRIORITY } from './motion-arbiter.js';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ok = (yes, text) => toolResult(yes ? 'ok' : 'blocked', text);
+const BAD_FOOD = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chicken']);
+
+export const safeFood = (b) => b.inventory.items().find((i) => b.registry.foodsByName?.[i.name] && !BAD_FOOD.has(i.name));
+
+export async function eat(b) {
+    if (b.food >= 20) return ok(true, 'Я пока сытый.');
+    const f = safeFood(b);
+    if (!f) return ok(false, 'Нет безопасной еды.');
+    const before = b.food;
+    await skills.consume(b, f.name);
+    return ok(b.food > before, b.food > before ? 'Поел.' : 'Не удалось поесть.');
 }
-async function modelCall(a,messages,prompt){const controller=new AbortController();a.cancelPlanning=()=>controller.abort();try{const bridge=a.harness?.runtime?.cloudBridge;if(bridge){const res=await bridge.sendWithFallback({messages,systemPrompt:prompt,localModel:a.prompter.chat_model,signal:controller.signal});return res.text;}return await a.prompter.chat_model.sendRequest(messages,prompt,null,controller.signal);}finally{a.cancelPlanning=null;}}
-async function modelPlan(a,text){a.hudPhase='Планирует поручение';const recent=a.history.getHistory().filter(t=>['user','assistant'].includes(t.role)).slice(-4).map(t=>`${t.role==='user'?'Игрок':'Бот'}: ${String(t.content||'').slice(0,140)}`).join(' | ');const prompt=`Преобразуй русское поручение игрока Minecraft в план JSON, без текста и markdown. Формат {"steps":[{"op":"craft","item":"stone_pickaxe","count":1}]}. Операции: gather (добыть дополнительные предметы), craft (изготовить дополнительные предметы, сам добывает ингредиенты), give (передать указанное количество владельцу), giveAll (весь рюкзак), eat, equip (item), build (дом, сам крафтит доски), plant, explore, approach, follow. Если игрок ссылается на прошлую фразу (например "скинь половину"), бери предмет и количество из недавнего диалога и инвентаря. Не добавляй непрошенные действия, не атакуй никого, не выдумывай координаты. Максимум 6 шагов. Если непонятно, {"steps":[]}. Недавний диалог: ${recent||'нет'}. Инвентарь: ${JSON.stringify(inventory(a.bot))}.`;
- try{const raw=await modelCall(a,[{role:'user',content:String(text).slice(0,600)}],prompt);const jsonText=String(raw||'').replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();const match=jsonText.match(/\{[\s\S]*\}/);const parsed=JSON.parse(match?match[0]:jsonText);const p=validatePlan(parsed.steps,a.bot.registry.itemsByName);return p&&planAllowed(p,text)?p:null;}catch(e){console.warn('[Plan] invalid output:',e?.message||e);return null;}}
-async function chat(a,source,text){a.hudPhase='Думает над ответом';const who=source===owner?'SPIDIDY, владелец и друг':source==='PiDiDi'?'PiDiDi, другой игрок и друг':'другой игрок';const h3=a.harness?.runtime;const rawHist=a.history.getHistory().filter(t=>['user','assistant'].includes(t.role)).slice(-6);const lastRes=previous(a)?.results?.slice(-3)||[];const searchHits=h3?.memoryEngine?.search(a.name,text,4)||[];const pinnedHits=h3?.memoryEngine?.getImportantMemories?.(a.name,4)||[];const mergedMem=[];const seenIds=new Set();for(const m of [...searchHits,...pinnedHits]){if(m&&!seenIds.has(m.id)){seenIds.add(m.id);mergedMem.push(m);}}const compiled=h3?.contextCompiler?.compile({mode:'chat',sender:source,userText:String(text).slice(0,800),worldEngine:h3.worldEngine,memoryHits:mergedMem.slice(0,6),assets:h3.assetRegistry?.listAssets()||[],taskSummary:a.activeGoal?{goal:a.activeGoal.label,status:a.activeGoal.status}:null,recentTurns:rawHist,lastVerified:lastRes});const prompt=compiled?compiled.messages[0].content:`Ты Усатый Художник (ник UsatyiHudojnik), обычный игрок Minecraft. Собеседник сейчас: ${who}. SPIDIDY и PiDiDi — два разных игрока, никто из них не ты. Говори естественно по-русски, коротко (1-2 фразы), без пафоса, без "босс", без эмодзи. Не выдумывай выполненные действия и не пересказывай координаты без вопроса. Недавний диалог: ${JSON.stringify(rawHist)}. Явные заметки: ${String(a.history.memory||'').slice(0,1800)}. Состояние игры: ${JSON.stringify(snapshot(a))}. Ответ только обычным текстом, не команда.`;const msgs=compiled?compiled.messages.slice(1):[{role:'user',content:`${who}: ${String(text).slice(0,800)}`}];
- try{const raw=await modelCall(a,msgs,prompt);let s=String(raw||'').replace(/\p{Extended_Pictographic}/gu,'').replace(/[\uFE0F\u200D]/g,'').replace(/\*[^*\n]{1,80}\*/g,'').trim();const clean=!s||/^[!/]/.test(s)||/!\w+\s*\(/.test(s)?'Не понял, что ты имеешь в виду.':s.slice(0,280);return h3?.intentEngine?.antiRepeat?h3.intentEngine.antiRepeat.guard(clean,()=>'На связи, слышу тебя.'):clean;}catch{return 'Чёт не смог ответить.';}}
-async function step(a,s,g){const b=a.bot,h=a.harness,motionLease=h?.runtime?.acquireTaskMotion?.('request:'+s.op,s.op);try{
- if(s.op==='craft'||s.op==='gather'){const before=count(b,s.item);if(s.target==null){s.target=before+s.count;save(a,g);}const need=s.target-before;if(need<=0)return ok(true,`${itemLabel(s.item)} уже хватает.`);if(s.op==='craft')await ensureItem(b,s.item,s.target);else await gather(b,s.item,Math.min(64,need));const n=count(b,s.item);return ok(n>=s.target,`${itemLabel(s.item)}: прибавилось ${Math.max(0,n-before)} из ${need}.`);}
- if(s.op==='giveAll')return giveAll(b,owner);
- if(s.op==='give'){if(count(b,s.item)<s.count)return ok(false,`В рюкзаке только ${count(b,s.item)}: ${itemLabel(s.item)}.`);const done=await skills.giveToPlayer(b,s.item,owner,s.count);return ok(done,done?`Передал ${s.count}: ${itemLabel(s.item)}.`:'Передача не подтверждена.');}
- if(s.op==='eat')return eat(b);
- if(s.op==='equip'){const i=b.inventory.items().find(i=>i.name===s.item);if(!i)return ok(false,'Предмета нет.');await b.equip(i,'hand');return ok(b.heldItem?.name===i.name,'Проверил предмет в руке.');}
- if(s.op==='approach'||s.op==='follow'){const p=b.players[owner]?.entity;if(!p)return ok(false,'Не вижу твою позицию рядом.');h.allowTemporaryOutside=true;try{if(s.op==='approach'){const nav=await navigateSafely(b,new pf.goals.GoalNear(p.position.x,p.position.y,p.position.z,2),{escapeWaterFirst:true,allowDig:false});const q=b.players[owner]?.entity;if(q&&b.entity.position.distanceTo(q.position)<=3.5)return ok(true,'Подошёл к тебе.');return ok(false,nav.status==='no_path'?'Путь перекрыт водой, стеной или обрывом.':'Не получилось подойти ближе.');}while(!b.interrupt_code){const q=b.players[owner]?.entity;if(!q)return ok(false,'Потерял тебя из вида.');if(b.entity.position.distanceTo(q.position)>4){const nav=await navigateSafely(b,new pf.goals.GoalNear(q.position.x,q.position.y,q.position.z,2.5),{escapeWaterFirst:true,allowDig:false});if(!nav.ok&&nav.status==='no_path')await escapeWater(b,h.runtime?.motionArbiter,{maxMs:1800});}await wait(500);}return toolResult('cancelled','Следование остановлено.');}finally{h.allowTemporaryOutside=false;}}
- if(s.op==='hit'){const p=b.players[owner]?.entity;if(!p||b.entity.position.distanceTo(p.position)>3)return ok(false,'Ты слишком далеко.');await b.lookAt(p.position.offset(0,1,0));b.attack(p);return ok(true,'Удар отправлен.');}
- if(s.op==='jump'){b.setControlState('jump',true);try{await wait(350);}finally{b.setControlState('jump',false);}return ok(true,'Подпрыгнул.');}
- if(s.op==='plant')return plantOne(b);
- if(s.op==='explore')return h.state.region?h.doTask('explore'):ok(false,'Сначала назначь территорию.');
- if(s.op==='build'){if(!h.state.region)return ok(false,'Сначала назначь остров, чтобы не строить на чужой земле.');if(!h.state.house){const p=plannedHouse(b);if(!p)return ok(false,'Не нашёл свободную ровную площадку 5 на 5.');h.state.house=p;b.hudojnikHouse=p;h.save();}for(let i=0;i<16;i++){const old=houseProgress(b,h.state.house);if(old.done===old.total)return ok(true,'Дом готов.');a.actions.reportProgress(`Дом: ${old.done}/${old.total}`);const r=await buildHouseStep(b,h.state.house),p=houseProgress(b,h.state.house);if(p.done<=old.done||r.status==='blocked')return ok(false,`Дом: ${p.done} из ${p.total}. ${r.text}`);h.save();}const p=houseProgress(b,h.state.house);return ok(p.done===p.total,`Дом: ${p.done} из ${p.total}.`);}
- return ok(false,'Неизвестный шаг.');}finally{motionLease?.release?.();}}
-const danger=a=>Object.values(a.bot.entities||{}).some(e=>e.position&&isActiveThreat(a.bot,e)&&e.position.distanceTo(a.bot.entity.position)<5);
-export async function executeRequest(a,source,text,k,version,opts={}){const current=()=>opts.parallelChat||(version===(a._foregroundVersion||0));if(k==='chat'){await a.history.add(source,text);const response=await chat(a,source,text);if(current()){await a.history.add(a.name,response);await a.history.save();await a.routeResponse(source,response);}return true;}if(source!==owner)return false;
- let p=localPlan(text,inventory(a.bot));if(p?.[0]?.op==='gather'&&p[0].item==='oak_log'&&!/дуб/.test(normalizeIntent(text))){const w=woodTypes(a.bot)[0];if(w)p[0].item=w;}p=p?validatePlan(p,a.bot.registry.itemsByName,true):await modelPlan(a,text);if(!current())return false;if(!p){await a.routeResponse(source,'Не понял поручение целиком. Скажи, что именно сделать.');return true;}
- const g={id:Date.now(),request:String(text).slice(0,600),steps:p,index:0,label:stepLabel(p[0]),status:'running',results:[]};a.activeGoal=g;save(a,g);
- try{for(let i=0;i<p.length&&current();i++){const s=p[i];g.index=i;g.label=stepLabel(s);g.status='running';save(a,g);let r;
-  for(let n=0;n<2&&current();n++){const until=Date.now()+15000;while(current()&&Date.now()<until&&(a.actions.currentActionLabel.startsWith('mode:')||danger(a))){a.hudPhase='Опасность, жду';await wait(500);}if(!current())break;if(a.actions.currentActionLabel.startsWith('mode:')||danger(a)){r=ok(false,'Рядом опасность.');break;}a.hudPhase=g.label;r=await a.actions.runAction('request:'+s.op,()=>step(a,s,g),{timeout:s.op==='build'?8:s.op==='follow'?30:3});if(!r.interrupted||!['gather','craft','build','approach','equip'].includes(s.op))break;}
-  if(!current())break;r=r||ok(false,'Шаг не запустился.');const cleanMsg=String(r.text||r.message||'').replace(/No path to the goal!/i,'Путь перекрыт').replace(/Action cancelled/i,'Отменено').slice(0,300);g.results.push({op:s.op,status:r.status,text:cleanMsg});g.status=r.status;save(a,g);if(r.status!=='ok'){a.harness?.runtime?.memoryEngine?.remember({kind:'episodic',content:`Поручение "${g.request}" не выполнено (${s.op}): ${cleanMsg}`,source:'observed',confidence:1.0});await a.routeResponse(source,`Не получилось: ${r.status==='cancelled'?'прервано.':cleanMsg.replace(/^Подошёл к тебе\.$/,'не дошёл.')}`.slice(0,260));return true;}}
-  if(current()){g.status='done';save(a,g);const doneMsg=g.results.length===1?g.results[0].text:`Готово. Выполнил ${g.results.length} из ${p.length} шагов.`;a.harness?.runtime?.memoryEngine?.remember({kind:'episodic',content:`Выполнил поручение "${g.request}": ${doneMsg}`,source:'observed',confidence:1.0});await a.routeResponse(source,doneMsg);}return true;
- }finally{if(!current()){g.status='cancelled';save(a,g);}if(a.activeGoal===g)a.activeGoal=null;}}
+
+const stateFile = (a) => `./bots/${a.name}/request-state.json`;
+
+function save(a, g) {
+    try {
+        mkdirSync(`./bots/${a.name}`, { recursive: true });
+        writeFileSync(stateFile(a) + '.tmp', JSON.stringify(g, null, 2));
+        renameSync(stateFile(a) + '.tmp', stateFile(a));
+    } catch (e) {
+        console.warn('[Request save]', e.message);
+    }
+}
+
+function previous(a) {
+    try {
+        return JSON.parse(readFileSync(stateFile(a), 'utf8'));
+    } catch {
+        return null;
+    }
+}
+
+export const isWork = (k) => ['task', 'build', 'move', 'hit', 'jump'].includes(k);
+
+function snapshot(a) {
+    return {
+        health: a.bot.health,
+        food: a.bot.food,
+        inventory: inventory(a.bot),
+        lastVerified: previous(a)?.results?.slice(-3) || [],
+        action: a.actions.currentActionLabel,
+        island: a.harness.state.region
+            ? { active: a.harness.state.enabled, house: houseProgress(a.bot, a.harness.state.house) }
+            : null,
+    };
+}
+
+export async function readOnly(a, source, text, k) {
+    if (k === 'identity') return 'Я Усатый Художник.';
+    if (k === 'friend') return 'Пидиди — мой пёс. Ну, по нашей шутке.';
+    if (k === 'status') {
+        const execTask = a.harness?.runtime?.getActiveTaskSummary?.();
+        if (execTask) return `${execTask.goal}${execTask.step ? ` (${execTask.step})` : ''}.`;
+        if (a.activeGoal) return `${a.activeGoal.label}, шаг ${a.activeGoal.index + 1} из ${a.activeGoal.steps.length}.`;
+        return a.harness.state.region ? a.harness.status : 'Пока ничего не делаю.';
+    }
+    if (k === 'last') {
+        const p = previous(a);
+        return p ? `Последнее поручение: ${p.request}. Состояние: ${p.status}.` : 'Поручений пока нет.';
+    }
+    if (k === 'inventory') {
+        const inv = inventory(a.bot);
+        const t = normalizeIntent(text);
+        let entries = Object.entries(inv);
+        if (/дерев|бревн|бревен|древесин/.test(t)) entries = entries.filter(([n]) => n.endsWith('_log'));
+        else if (/доск/.test(t)) entries = entries.filter(([n]) => n.endsWith('_planks'));
+        else if (/кирк/.test(t)) entries = entries.filter(([n]) => n.endsWith('_pickaxe'));
+        else if (/топор/.test(t)) entries = entries.filter(([n]) => n.endsWith('_axe'));
+        if (/берез/.test(t)) entries = entries.filter(([n]) => n.startsWith('birch_'));
+        return entries.length
+            ? entries.slice(0, 12).map(([n, v]) => `${itemLabel(n)} — ${v}`).join(', ') + (entries.length > 12 ? `. И ещё ${entries.length - 12} видов.` : '.')
+            : 'Такого нет в рюкзаке.';
+    }
+    if (k === 'note' && isOwnerUsername(source)) {
+        const note = String(text).replace(/^(?:усатый[, ]+)?запомни[ ,:—-]+/iu, '').trim().slice(0, 200);
+        if (!note) return 'Что запомнить?';
+        const ownerName = getPrimaryOwner();
+        const notes = String(a.history.memory || '').split('\n').filter((x) => x.startsWith(`${ownerName}: `));
+        if (!notes.includes(`${ownerName}: ${note}`)) notes.push(`${ownerName}: ${note}`);
+        while (notes.join('\n').length > 1800 && notes.length) notes.shift();
+        a.history.memory = notes.join('\n');
+        await a.history.save();
+        a.harness?.runtime?.memoryEngine?.remember({
+            kind: 'semantic',
+            key: 'note:' + Date.now(),
+            content: `${ownerName} попросил запомнить: ${note}`,
+            source: 'dialogue',
+            confidence: 1.0,
+        });
+        return 'Запомнил.';
+    }
+    return null;
+}
+
+async function modelCall(a, messages, prompt, scope = 'chat', externalSignal = null) {
+    const router = a.harness?.runtime?.modelRouter;
+    const scoped = router?.beginScopedRequest?.(scope) || null;
+    const localController = scoped ? null : new AbortController();
+    const rawSignal = scoped ? scoped.signal : localController.signal;
+    const signal = externalSignal ? AbortSignal.any([rawSignal, externalSignal]) : rawSignal;
+    try {
+        const bridge = a.harness?.runtime?.cloudBridge;
+        if (bridge) {
+            const res = await bridge.sendWithFallback({
+                messages,
+                systemPrompt: prompt,
+                localModel: a.prompter.chat_model,
+                signal,
+            });
+            return res.text;
+        }
+        return await a.prompter.chat_model.sendRequest(messages, prompt, null, signal);
+    } finally {
+        scoped?.done?.();
+    }
+}
+
+async function modelPlan(a, text) {
+    a.hudPhase = 'Планирует поручение';
+    const recent = a.history.getHistory()
+        .filter((t) => ['user', 'assistant'].includes(t.role))
+        .slice(-4)
+        .map((t) => `${t.role === 'user' ? 'Игрок' : 'Бот'}: ${String(t.content || '').slice(0, 140)}`)
+        .join(' | ');
+    const prompt = `Преобразуй русское поручение игрока Minecraft в план JSON, без текста и markdown. Формат {"steps":[{"op":"craft","item":"stone_pickaxe","count":1}]}. Операции: gather, craft, give, giveAll, eat, equip, build, plant, explore, approach, follow. Если игрок ссылается на прошлую фразу (например "скинь половину"), бери предмет и количество из недавнего диалога и инвентаря. Не добавляй непрошенные действия, не атакуй никого, не выдумывай координаты. Максимум 6 шагов. Если непонятно, {"steps":[]}. Недавний диалог: ${recent || 'нет'}. Инвентарь: ${JSON.stringify(inventory(a.bot))}.`;
+    try {
+        const raw = await modelCall(a, [{ role: 'user', content: String(text).slice(0, 600) }], prompt, 'plan');
+        const jsonText = String(raw || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+        const match = jsonText.match(/\{[\s\S]*\}/);
+        const parsed = JSON.parse(match ? match[0] : jsonText);
+        const p = validatePlan(parsed.steps, a.bot.registry.itemsByName);
+        return p && planAllowed(p, text) ? p : null;
+    } catch (e) {
+        console.warn('[Plan] invalid output:', e?.message || e);
+        return null;
+    }
+}
+
+async function chat(a, source, text) {
+    a.hudPhase = 'Думает над ответом';
+    const ownerName = getPrimaryOwner();
+    const who = isOwnerUsername(source)
+        ? `${ownerName}, владелец и друг`
+        : (source === 'PiDiDi' ? 'PiDiDi, другой игрок и друг' : 'другой игрок');
+    const h3 = a.harness?.runtime;
+    const rawHist = a.history.getHistory().filter((t) => ['user', 'assistant'].includes(t.role)).slice(-6);
+    const lastRes = previous(a)?.results?.slice(-3) || [];
+    const searchHits = h3?.memoryEngine?.search(a.name, text, 4) || [];
+    const pinnedHits = h3?.memoryEngine?.getImportantMemories?.(a.name, 4) || [];
+    const mergedMem = [];
+    const seenIds = new Set();
+    for (const m of [...searchHits, ...pinnedHits]) {
+        if (m && !seenIds.has(m.id)) {
+            seenIds.add(m.id);
+            mergedMem.push(m);
+        }
+    }
+    const activeExec = h3?.getActiveTaskSummary?.() || (a.activeGoal ? { goal: a.activeGoal.label, status: a.activeGoal.status } : null);
+    const compiled = h3?.contextCompiler?.compile({
+        mode: 'chat',
+        sender: source,
+        userText: String(text).slice(0, 800),
+        worldEngine: h3.worldEngine,
+        memoryHits: mergedMem.slice(0, 6),
+        assets: h3.assetRegistry?.listAssets() || [],
+        taskSummary: activeExec,
+        recentTurns: rawHist,
+        lastVerified: lastRes,
+    });
+    const prompt = compiled
+        ? compiled.messages[0].content
+        : `Ты Усатый Художник (ник UsatyiHudojnik), обычный игрок Minecraft. Собеседник сейчас: ${who}. Говори естественно по-русски, коротко (1-2 фразы), без пафоса, без "босс", без эмодзи. Не выдумывай выполненные действия. Состояние игры: ${JSON.stringify(snapshot(a))}.`;
+    const msgs = compiled ? compiled.messages.slice(1) : [{ role: 'user', content: `${who}: ${String(text).slice(0, 800)}` }];
+    try {
+        const raw = await modelCall(a, msgs, prompt, 'chat');
+        const s = String(raw || '').replace(/\p{Extended_Pictographic}/gu, '').replace(/[\uFE0F\u200D]/g, '').replace(/\*[^*\n]{1,80}\*/g, '').trim();
+        const clean = !s || /^[!/]/.test(s) || /!\w+\s*\(/.test(s) ? 'Не понял, что ты имеешь в виду.' : s.slice(0, 280);
+        return h3?.intentEngine?.antiRepeat ? h3.intentEngine.antiRepeat.guard(clean, () => 'На связи, слышу тебя.') : clean;
+    } catch {
+        return 'Чёт не смог ответить.';
+    }
+}
+
+function toGoalSpec(plan, owner, taskId) {
+    if (plan.length === 1 && plan[0].op === 'gather') {
+        return { type: 'gather', target: plan[0].item, count: plan[0].count, taskId };
+    }
+    if (plan.length === 2 && plan[0].op === 'gather' && plan[1].op === 'give' && plan[0].item === plan[1].item) {
+        return { type: 'gather', target: plan[0].item, count: plan[0].count, giveTo: owner, outputItem: plan[0].item, taskId };
+    }
+    if (plan.length === 1 && plan[0].op === 'build') {
+        return { type: 'build_house', taskId };
+    }
+    const steps = plan.map((s) => {
+        if (s.op === 'gather') return { skillId: 'gather_block', args: { target: s.item, count: s.count }, targetCount: s.count };
+        if (s.op === 'craft') return { skillId: 'craft_item', args: { item: s.item, count: s.count } };
+        if (s.op === 'give') return { skillId: 'give_to_player', args: { player: owner, item: s.item, count: s.count }, idempotentKey: `give:${taskId}:${owner}:${s.item}:${s.count}` };
+        if (s.op === 'giveAll') return { skillId: 'give_to_player', args: { player: owner, all: true }, idempotentKey: `giveAll:${taskId}:${owner}` };
+        if (s.op === 'eat') return { skillId: 'eat_food', args: {} };
+        if (s.op === 'equip') return { skillId: 'equip_item', args: { item: s.item } };
+        if (s.op === 'build') return { skillId: 'build_shelter', args: { mode: 'create' } };
+        if (s.op === 'plant') return { skillId: 'plant_sapling', args: {} };
+        if (s.op === 'explore') return { skillId: 'explore_area', args: {} };
+        if (s.op === 'approach') return { skillId: 'approach_player', args: { player: owner } };
+        if (s.op === 'follow') return { skillId: 'follow_player', args: { player: owner } };
+        if (s.op === 'hit') return { skillId: 'hit_player', args: { player: owner } };
+        if (s.op === 'jump') return { skillId: 'jump_once', args: {} };
+        return null;
+    }).filter(Boolean);
+    return { type: 'compound', steps, taskId };
+}
+
+function resolveRelativeHalfPlan(a, text, owner) {
+    const t = normalizeIntent(text);
+    if (!/(?:скинь|отдай|передай|дай\s+мне).*половин/iu.test(t)) return null;
+    const inv = inventory(a.bot);
+    const prev = previous(a);
+    const hist = a.history.getHistory().slice(-6).map((m) => String(m.content || '')).join(' ');
+    const candidates = [];
+    if (prev?.steps) {
+        for (const s of prev.steps) {
+            if (s.item && inv[s.item] > 0) candidates.push(s.item);
+        }
+    }
+    for (const [name, cnt] of Object.entries(inv)) {
+        if (cnt >= 2 && (hist.includes(name) || hist.includes(itemLabel(name)))) candidates.push(name);
+    }
+    const chosen = candidates[0] || Object.entries(inv).find(([, cnt]) => cnt >= 2)?.[0];
+    if (!chosen || !inv[chosen]) return null;
+    const half = Math.max(1, Math.floor(inv[chosen] / 2));
+    return [{ op: 'give', item: chosen, count: half, player: owner }];
+}
+
+const danger = (a) => Object.values(a.bot.entities || {}).some(
+    (e) => e.position && isActiveThreat(a.bot, e) && e.position.distanceTo(a.bot.entity.position) < 5
+);
+
+export async function executeRequest(a, source, text, k, version, opts = {}) {
+    const current = () => opts.parallelChat || (version === (a._foregroundVersion || 0));
+    if (k === 'chat') {
+        await a.history.add(source, text);
+        const response = await chat(a, source, text);
+        if (current()) {
+            await a.history.add(a.name, response);
+            await a.history.save();
+            await a.routeResponse(source, response);
+        }
+        return true;
+    }
+    if (!isOwnerUsername(source)) return false;
+
+    const ownerName = getPrimaryOwner();
+    let p = resolveRelativeHalfPlan(a, text, ownerName) || localPlan(text, inventory(a.bot));
+    if (p?.[0]?.op === 'gather' && p[0].item === 'oak_log' && !/дуб/.test(normalizeIntent(text))) {
+        const w = woodTypes(a.bot)[0];
+        if (w) p[0].item = w;
+    }
+    p = p ? validatePlan(p, a.bot.registry.itemsByName, true) : await modelPlan(a, text);
+    if (!current()) return false;
+    if (!p) {
+        await a.routeResponse(source, 'Не понял поручение целиком. Скажи, что именно сделать.');
+        return true;
+    }
+
+    const taskId = `req-${Date.now()}`;
+    const g = {
+        id: taskId,
+        request: String(text).slice(0, 600),
+        steps: p,
+        index: 0,
+        label: stepLabel(p[0]),
+        status: 'running',
+        results: [],
+    };
+    a.activeGoal = g;
+    save(a, g);
+
+    const runtime = a.harness?.runtime;
+    try {
+        const until = Date.now() + 15000;
+        while (current() && Date.now() < until && (a.actions.currentActionLabel.startsWith('mode:') || danger(a))) {
+            a.hudPhase = 'Опасность, жду';
+            await wait(500);
+        }
+        if (!current()) return false;
+        if (a.actions.currentActionLabel.startsWith('mode:') || danger(a)) {
+            g.status = 'blocked';
+            save(a, g);
+            await a.routeResponse(source, 'Не получилось: рядом опасность.');
+            return true;
+        }
+
+        const goalSpec = toGoalSpec(p, ownerName, taskId);
+        const timeoutMins = p.some((s) => s.op === 'follow') ? 30 : (p.some((s) => s.op === 'build') ? 8 : 5);
+        a.hudPhase = g.label;
+
+        const execRes = await a.actions.runAction('request:' + p[0].op, async () => {
+            const lease = runtime?.motionArbiter?.acquire('request:' + taskId, MOTION_PRIORITY.MANUAL, g.label);
+            if (runtime?.motionArbiter && !lease?.ok) {
+                return toolResult('blocked', 'Движение занято более приоритетным действием.');
+            }
+            try {
+                const res = await runtime.executeGoal(taskId, g.request, goalSpec, {
+                    leaseToken: lease?.token ?? null,
+                    isAborted: () => Boolean(!current() || a.bot.interrupt_code),
+                });
+                return toolResult(res.ok ? 'ok' : (res.status === 'cancelled' ? 'cancelled' : 'blocked'), res.summary || res.reason || 'Готово');
+            } finally {
+                lease?.release?.();
+            }
+        }, { timeout: timeoutMins });
+
+        if (!current()) return false;
+        const cleanMsg = String(execRes.text || execRes.message || '')
+            .replace(/No path to the goal!/i, 'Путь перекрыт')
+            .replace(/Action cancelled/i, 'Отменено')
+            .slice(0, 300);
+        g.results.push({ op: p[0].op, status: execRes.status, text: cleanMsg });
+        g.status = execRes.status === 'ok' ? 'done' : execRes.status;
+        save(a, g);
+
+        if (execRes.status !== 'ok') {
+            runtime?.memoryEngine?.remember({
+                kind: 'episodic',
+                content: `Поручение "${g.request}" не выполнено: ${cleanMsg}`,
+                source: 'observed',
+                confidence: 1.0,
+            });
+            await a.routeResponse(source, `Не получилось: ${execRes.status === 'cancelled' ? 'прервано.' : cleanMsg}`.slice(0, 260));
+            return true;
+        }
+
+        const doneMsg = cleanMsg || (p.length === 1 ? 'Готово.' : `Готово. Выполнил ${p.length} шагов.`);
+        runtime?.memoryEngine?.remember({
+            kind: 'episodic',
+            content: `Выполнил поручение "${g.request}": ${doneMsg}`,
+            source: 'observed',
+            confidence: 1.0,
+        });
+        await a.routeResponse(source, doneMsg);
+        return true;
+    } finally {
+        if (!current()) {
+            g.status = 'cancelled';
+            save(a, g);
+            runtime?.executor?.cancel?.('foreground_superseded');
+        }
+        if (a.activeGoal === g) a.activeGoal = null;
+    }
+}

@@ -4,6 +4,37 @@ export class ModelRouter {
         this.cloudHandler = options.cloudHandler || null;
         this.cloudEnabled = options.cloudEnabled === true && process.env.HUDOJNIK_CLOUD === '1';
         this.observability = options.observability || null;
+        this.controllers = new Map();
+        this.metrics = { requests: 0, errors: 0, cancelled: 0, cloudHits: 0, localHits: 0 };
+    }
+
+    beginScopedRequest(scope = 'chat') {
+        const key = String(scope || 'chat');
+        const ac = new AbortController();
+        if (!this.controllers.has(key)) this.controllers.set(key, new Set());
+        this.controllers.get(key).add(ac);
+        return {
+            signal: ac.signal,
+            cancel: (reason = 'cancelled') => ac.abort(new Error(reason)),
+            done: () => {
+                this.controllers.get(key)?.delete(ac);
+            },
+        };
+    }
+
+    cancelScope(scope = 'plan', reason = 'cancelled') {
+        const set = this.controllers.get(String(scope || 'plan'));
+        if (!set) return 0;
+        let count = 0;
+        for (const ac of set) {
+            if (!ac.signal.aborted) {
+                ac.abort(new Error(reason));
+                count++;
+            }
+        }
+        set.clear();
+        this.metrics.cancelled += count;
+        return count;
     }
 
     routeDecision({ intent, needsCreativity = false, allowCloudFallback = true }) {
@@ -21,26 +52,57 @@ export class ModelRouter {
         if (!decision.useLLM) {
             return { ok: true, target: 'deterministic_code', text: '', skippedLLM: true };
         }
+        if (signal?.aborted) {
+            this.metrics.cancelled++;
+            throw signal.reason || new Error('Request aborted');
+        }
+        this.metrics.requests++;
 
         if (decision.target === 'cloud_with_local_fallback') {
             try {
                 const cloudRes = await this.cloudHandler({ messages, options, signal });
+                if (signal?.aborted) {
+                    this.metrics.cancelled++;
+                    throw signal.reason || new Error('Request aborted');
+                }
                 if (cloudRes?.text) {
+                    this.metrics.cloudHits++;
                     this.observability?.logEvent?.('router_result', { target: 'cloud', ok: true });
                     return { ok: true, target: 'cloud', text: cloudRes.text, metrics: cloudRes.metrics || null };
                 }
             } catch (err) {
+                if (signal?.aborted) {
+                    this.metrics.cancelled++;
+                    throw err;
+                }
                 this.observability?.logEvent?.('router_cloud_fallback', { reason: err?.message || String(err) });
             }
         }
 
+        if (signal?.aborted) {
+            this.metrics.cancelled++;
+            throw signal.reason || new Error('Request aborted');
+        }
+
         if (!this.localRuntime) {
+            this.metrics.errors++;
             return { ok: false, target: 'none', text: '', reason: 'local_runtime_not_configured' };
         }
 
         const targetModel = options.model || (intent === 'plan' ? this.localRuntime.plannerModel : undefined);
         const chatArgs = targetModel ? { messages, model: targetModel, options, signal } : { messages, options, signal };
-        const res = await this.localRuntime.chat(chatArgs);
-        return { ok: true, target: 'local_ollama', text: res.text, metrics: res.metrics };
+        try {
+            const res = await this.localRuntime.chat(chatArgs);
+            this.metrics.localHits++;
+            return { ok: true, target: 'local_ollama', text: res.text, metrics: res.metrics };
+        } catch (err) {
+            if (signal?.aborted) this.metrics.cancelled++;
+            else this.metrics.errors++;
+            throw err;
+        }
+    }
+
+    getStats() {
+        return { ...this.metrics };
     }
 }

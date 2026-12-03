@@ -1,23 +1,16 @@
-const PLAYER_PROFILES = new Map([
-    ['spididy', { username: 'SPIDIDY', role: 'owner', trust: 'full', allowTasks: true, allowControl: true }],
-    ['pididi', { username: 'PiDiDi', role: 'dog_companion', trust: 'playful', allowTasks: false, allowControl: false }],
-]);
+import { resolvePlayerIdentity } from './player-config.js';
 
 const LEAD_FILLER_RE = /^(?:(?:усатый|сука|блядь|бля|нахуй|эй|слышь|давай|короче|ну|да|завали\s+ебало)[,.!?\s]+)+/iu;
 const STOP_WORDS_RE = /^(?:стой|стоп|остановись|остановись-ка|замри|хватит|отбой|погоди|подожди|заткнись)(?:\s*(?:[,.!?:;-]\s*|\s+и\s+|\s+(?=(?:подойди|иди|беги|следуй|вернись|приходи|добудь|наруби|убери|сломай|построй)))\s*(.*))?$/iu;
 const NEGATED_STOP_RE = /(?:не\s+останавливай|продолжай|не\s+стой|не\s+прекращай)/iu;
+const WORK_QUESTION_RE = /^(?:ты\s+(?:что|чего|чё|опять|снова|сейчас)|зачем\s+ты|почему\s+ты|ты\s+опять).*(?:рубиш|копаеш|строиш|добываеш|делаеш|ломаеш)/iu;
 
 const RU_NUMBERS = {
     один: 1, одно: 1, одну: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5,
     шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, пару: 2, десяток: 10, стак: 64,
 };
 
-export function resolvePlayerIdentity(sender) {
-    const clean = String(sender || '').trim();
-    const profile = PLAYER_PROFILES.get(clean.toLowerCase());
-    if (profile) return { ...profile };
-    return { username: clean || 'unknown', role: 'guest', trust: 'limited', allowTasks: false, allowControl: false };
-}
+export { resolvePlayerIdentity };
 
 function extractCount(text, fallback = null) {
     const digit = text.match(/(\d+)/);
@@ -58,12 +51,23 @@ export class AntiRepeatFilter {
         }
     }
 
-    guard(candidate, fallbackBuilder) {
+    guard(candidate, fallbackBuilder, options = {}) {
+        if (options.allowRepeat === true) {
+            this.record(candidate);
+            return candidate;
+        }
         if (!this.isDuplicate(candidate)) {
             this.record(candidate);
             return candidate;
         }
-        const alt = typeof fallbackBuilder === 'function' ? fallbackBuilder() : 'Принял, действую по обстановке.';
+        if (typeof fallbackBuilder === 'function') {
+            const alt = fallbackBuilder();
+            const finalText = this.isDuplicate(alt) ? `${alt} (#${this.recentReplies.length + 1})` : alt;
+            this.record(finalText);
+            return finalText;
+        }
+        // Without a meaningful fallback, avoid replacing factual replies with nonsensical generic phrases.
+        const alt = 'Принял, действую по обстановке.';
         const finalText = this.isDuplicate(alt) ? `${alt} (#${this.recentReplies.length + 1})` : alt;
         this.record(finalText);
         return finalText;
@@ -117,6 +121,28 @@ export class IntentEngine {
         // Direct identity questions (no LLM needed, does not cancel task)
         if (/(?:кто\s+ты|как\s+тебя\s+зовут|твое\s+имя|твоё\s+имя|кто\s+(?:твой\s+)?хозяин|кто\s+такой\s+(?:spididy|pididi|пидиди)|что\s+думаешь\s+о\s+(?:пидиди|pididi))/iu.test(lower)) {
             return { intent: 'identity', cancelsTask: false, readOnly: true, text };
+        }
+
+        // Memory note request ("Усатый, запомни ...")
+        if (/^запомни[ ,:—-]+/iu.test(lower)) {
+            return {
+                intent: 'note',
+                noteText: text.replace(/^запомни[ ,:—-]+/iu, '').trim(),
+                cancelsTask: false,
+                readOnly: true,
+                authorized: identity.allowControl,
+                text,
+            };
+        }
+
+        // Questions about current action ("Усатый, ты что, камни опять рубишь?") -> status query, NOT a new task!
+        if (WORK_QUESTION_RE.test(lower)) {
+            return { intent: 'read_query', queryType: 'status', cancelsTask: false, readOnly: true, text };
+        }
+
+        // Discussion/how-to/negated orders ("как построить", "не копай", "ты не должен...") -> never execute task
+        if (/(?:как\s+(?:мне\s+|можно\s+)?(?:скрафтить|сделать|построить|добыть)|^ты\s+не\s+должен|не\s+(?:копай|руби|ломай|строй|крафти|ударяй))/iu.test(lower)) {
+            return { intent: 'chat', cancelsTask: false, readOnly: false, text };
         }
 
         // Gather/chop/clear commands checked BEFORE read-only inventory queries so "деревья есть, иди руби их" executes!

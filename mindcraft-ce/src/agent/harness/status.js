@@ -1,5 +1,6 @@
 import { writeFileSync, appendFileSync, renameSync, mkdirSync } from 'node:fs';
 import { inHomeZone } from './territory.js';
+import { getPrimaryOwner } from './player-config.js';
 
 const PHASE_META = {
     wooden_pickaxe: { text: 'Делает кирку', color: 'green' },
@@ -55,7 +56,7 @@ function sanitizeActionbarText(raw, limit = 110) {
 }
 
 export const actionbar = (t, color = 'gold') =>
-    '/title SPIDIDY actionbar ' + JSON.stringify({ text: 'Усатый: ' + sanitizeActionbarText(t, 110), color });
+    `/title ${getPrimaryOwner()} actionbar ` + JSON.stringify({ text: 'Усатый: ' + sanitizeActionbarText(t, 110), color });
 
 function resolveColor(phase, health, ended, activeReflex) {
     if (ended) return 'red';
@@ -173,6 +174,7 @@ export function installStatus(a, send) {
         let detail = '';
         let color;
 
+        const activeExec = h?.runtime?.getActiveTaskSummary?.() || null;
         if (ended) {
             phase = 'Отключён';
             color = 'red';
@@ -185,6 +187,10 @@ export function installStatus(a, send) {
         } else if (a._voiceSpeaking && !a.actions.executing) {
             phase = 'Отвечает';
             color = 'yellow';
+        } else if (activeExec) {
+            phase = activeExec.goal || 'Выполняет задачу';
+            detail = activeExec.step || progress || '';
+            color = activeExec.status === 'suspended' ? 'yellow' : 'green';
         } else if (a.actions.executing) {
             const key = a.actions.currentActionLabel.split(':').at(-1);
             const meta = PHASE_META[key];
@@ -221,7 +227,7 @@ export function installStatus(a, send) {
             color,
             health: b.health,
             food: b.food,
-            goal: a.activeGoal || null,
+            goal: activeExec || a.activeGoal || null,
             island: h.state.enabled,
             cloud: h.runtime?.cloudBridge?.getStatus?.()?.lastProvider || (process.env.HUDOJNIK_CLOUD === '1' ? 'cloud' : 'off'),
         };

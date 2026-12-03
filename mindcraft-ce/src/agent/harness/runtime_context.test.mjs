@@ -110,3 +110,53 @@ test('createLlmRuntime creates OllamaRuntime and experimental LlamaCppRuntime in
         process.env.HUDOJNIK_CLOUD = prevCloud;
     }
 });
+
+test('ModelRouter scopes cancellation independently and aborted cloud request never triggers local fallback', async () => {
+    let localCalled = 0;
+    const localRuntime = {
+        chat: async () => {
+            await Promise.resolve();
+            localCalled++;
+            return { text: 'local' };
+        },
+    };
+    const prevCloud = process.env.HUDOJNIK_CLOUD;
+    process.env.HUDOJNIK_CLOUD = '1';
+    try {
+        const router = new ModelRouter({
+            localRuntime,
+            cloudEnabled: true,
+            cloudHandler: async ({ signal }) => {
+                await Promise.resolve();
+                if (signal?.aborted) throw new Error('aborted');
+                return { text: 'cloud' };
+            },
+        });
+        const planReq = router.beginScopedRequest('plan');
+        const chatReq = router.beginScopedRequest('chat');
+        router.cancelScope('plan', 'stop');
+        assert.equal(planReq.signal.aborted, true);
+        assert.equal(chatReq.signal.aborted, false);
+
+        await assert.rejects(
+            () => router.generate({ intent: 'chat', needsCreativity: true, signal: planReq.signal, messages: [{ role: 'user', content: 'hi' }] })
+        );
+        assert.equal(localCalled, 0);
+        chatReq.done();
+
+        const bridge = new CloudModelBridge();
+        const ac = new AbortController();
+        ac.abort(new Error('user_stop'));
+        await assert.rejects(
+            () => bridge.sendWithFallback({
+                messages: [{ role: 'user', content: 'hi' }],
+                systemPrompt: 'sys',
+                localModel: { sendRequest: () => { localCalled++; return 'bad'; } },
+                signal: ac.signal,
+            })
+        );
+        assert.equal(localCalled, 0);
+    } finally {
+        process.env.HUDOJNIK_CLOUD = prevCloud;
+    }
+});

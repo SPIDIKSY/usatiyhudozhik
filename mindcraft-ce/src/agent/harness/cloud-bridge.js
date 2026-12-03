@@ -171,6 +171,9 @@ export class CloudModelBridge {
     }
 
     async sendWithFallback({ messages, systemPrompt, localModel, signal = null, stopSeq = null }) {
+        if (signal?.aborted) {
+            throw signal.reason || new Error('Request aborted');
+        }
         if (process.env.HUDOJNIK_CLOUD !== '0') {
             const cfg = this._loadConfig();
 
@@ -236,7 +239,10 @@ export class CloudModelBridge {
             if (stdHit) return stdHit;
         }
 
-        // 5. Local Ollama fallback
+        // 5. Local Ollama fallback (NEVER run fallback if caller already cancelled the request!)
+        if (signal?.aborted) {
+            throw signal.reason || new Error('Request aborted');
+        }
         if (!localModel || typeof localModel.sendRequest !== 'function') {
             throw new Error(this._lastError || 'No active LLM model available');
         }

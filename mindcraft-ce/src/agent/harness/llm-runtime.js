@@ -102,10 +102,15 @@ export class OllamaRuntime extends LlmRuntime {
         });
     }
 
-    async embed(input, model = this.embedModel) {
+    async embed(input, model = this.embedModel, signal = null) {
+        const timeoutMs = 12000;
+        const reqSignal = signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+            : AbortSignal.timeout(timeoutMs);
         const res = await this.fetchFn(`${this.baseUrl}/api/embed`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: reqSignal,
             body: JSON.stringify({ model, input, keep_alive: '30m' }),
         });
         if (!res.ok) {

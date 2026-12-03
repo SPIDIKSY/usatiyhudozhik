@@ -151,14 +151,18 @@ export class HarnessRuntimeHub {
 
         if (classified.intent === 'stop' && classified.authorized) {
             this.voiceRadio?.interruptAllSpeech('stop_command');
+            this.modelRouter.cancelScope('plan', 'stop_command');
+            this.executor.cancel('stop_command');
             this.motionArbiter.stopAll('stop_command');
             if (legacyHandler) await legacyHandler(sender, rawText, classified);
-            const reply = this.intentEngine.antiRepeat.guard('Стою, всё остановил.');
+            const reply = this.intentEngine.antiRepeat.guard('Стою, всё остановил.', null, { allowRepeat: true });
             return { handled: true, interrupted: true, reply, classified };
         }
 
         if (classified.intent === 'compound_control' && classified.authorized) {
             this.voiceRadio?.interruptAllSpeech('compound_control');
+            this.modelRouter.cancelScope('plan', 'compound_control');
+            this.executor.cancel('compound_control');
             this.motionArbiter.stopAll('compound_control');
             if (legacyHandler) {
                 await legacyHandler(sender, classified.tailText || rawText, classified.nextIntent);
@@ -175,7 +179,7 @@ export class HarnessRuntimeHub {
                 this.assetRegistry,
                 this.hearing
             );
-            const reply = this.intentEngine.antiRepeat.guard(rawReply);
+            const reply = this.intentEngine.antiRepeat.guard(rawReply, null, { allowRepeat: true });
             return { handled: true, readOnly: true, skippedLLM: true, reply, classified };
         }
 
@@ -189,6 +193,45 @@ export class HarnessRuntimeHub {
         }
 
         return { handled: false, classified };
+    }
+
+    async executeGoal(taskId, goalText, goalSpec, ctx = {}) {
+        const startedAt = Date.now();
+        const world = this.worldEngine.capture();
+        const plan = this.planner.plan(goalSpec, world, this.reservation);
+        if (!plan?.ok) {
+            this.experienceEngine.recordOutcome(goalSpec?.type || 'generic', plan?.strategy || 'plan_invalid', {
+                ok: false,
+                durationMs: Date.now() - startedAt,
+                reason: plan?.reason || 'plan_invalid',
+            });
+            return {
+                ok: false,
+                status: plan?.strategy || 'plan_invalid',
+                summary: plan?.reason || 'Не удалось построить план.',
+                taskId,
+            };
+        }
+        const res = await this.executor.executePlan(taskId, goalText, plan, ctx);
+        this.experienceEngine.recordOutcome(goalSpec?.type || 'generic', plan.strategy || 'default', {
+            ok: res.ok,
+            durationMs: Date.now() - startedAt,
+            reason: res.status || '',
+        });
+        return res;
+    }
+
+    getActiveTaskSummary() {
+        const active = this.executor?.activeTask;
+        if (!active) return null;
+        const top = active.stack?.[active.stack.length - 1] || null;
+        return {
+            taskId: active.taskId,
+            goal: active.goal,
+            status: active.status,
+            step: top ? `${top.skillId}(${top.progress || 0}/${top.targetCount || 1})` : null,
+            remainingSteps: active.stack?.length || 0,
+        };
     }
 
     runSafeReflexTick(now = Date.now()) {

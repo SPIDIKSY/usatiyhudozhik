@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VoiceRadioManager } from './radio.js';
+import { getAllowedVoiceSpeakers, isOwnerUsername } from '../agent/harness/player-config.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -30,7 +31,7 @@ export function attachVoice(agent) {
     if (!bot?.voicechat || process.env.HUDOJNIK_VOICE === '0') {
         return;
     }
-    const allowed = new Set(['SPIDIDY']);
+    const allowed = getAllowedVoiceSpeakers();
     const speakers = new Map();
     const pending = new Map();
 
@@ -193,11 +194,13 @@ export function attachVoice(agent) {
             const text=result.text?.trim();
             if(text&&!closed){
                 console.log('[Voice] HEARD:',job.sender,text,result.seconds+'s');
-                if(job.sender==='SPIDIDY'){
-                    const intent=agent.harness?.runtime?.intentEngine?.classify(job.sender,text);
-                    if(intent&&(intent.intent==='stop'||intent.intent==='compound_control')){
+                if (isOwnerUsername(job.sender)) {
+                    const intent = agent.harness?.runtime?.intentEngine?.classify(job.sender, text);
+                    if (intent && (intent.intent === 'stop' || intent.intent === 'compound_control')) {
                         agent.cancelVoicePlayback?.();
-                        agent.cancelPlanning?.();
+                        agent.harness?.runtime?.modelRouter?.cancelScope?.('plan', 'voice_stop');
+                        agent.harness?.runtime?.executor?.cancel?.('voice_stop');
+                        agent.harness?.runtime?.motionArbiter?.stopAll?.('voice_stop');
                     }
                 }
                 void voiceContext.run({agent,sender:job.sender},()=>agent.handleMessage(job.sender,text)).catch(e=>console.error('[Voice dispatch]',e.message));

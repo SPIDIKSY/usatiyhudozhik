@@ -60,6 +60,17 @@ test('IntentEngine handles SPIDIDY vs PiDiDi permissions, compound stop+command,
     const gravelCmd = engine.classify('SPIDIDY', 'Ты этот графин нахуй уберешь отсюда?');
     assert.equal(gravelCmd.intent, 'task');
     assert.equal(gravelCmd.target, 'gravel');
+
+    // Question about ongoing mining is a status query, NOT a new gather task
+    const workQuestion = engine.classify('SPIDIDY', 'Усатый, ты что, камни опять рубишь?');
+    assert.equal(workQuestion.intent, 'read_query');
+    assert.equal(workQuestion.queryType, 'status');
+    assert.equal(workQuestion.cancelsTask, false);
+
+    // Note request stores memory without cancelling task
+    const noteReq = engine.classify('SPIDIDY', 'Усатый, запомни: сундук под дубом');
+    assert.equal(noteReq.intent, 'note');
+    assert.equal(noteReq.cancelsTask, false);
 });
 
 test('AntiRepeatFilter blocks identical reply loops like toxic parrot syndrome', () => {
@@ -68,6 +79,11 @@ test('AntiRepeatFilter blocks identical reply loops like toxic parrot syndrome',
     const second = filter.guard('Слышишь. Пиздуй, что хочешь.', () => 'Я проверяю остров и инвентарь.');
     assert.equal(first, 'Слышишь. Пиздуй, что хочешь.');
     assert.equal(second, 'Я проверяю остров и инвентарь.');
+
+    // Repeated factual answers with allowRepeat stay intact
+    const inv1 = filter.guard('В руке: пусто. Всего в инвентаре: stone: 5.', null, { allowRepeat: true });
+    const inv2 = filter.guard('В руке: пусто. Всего в инвентаре: stone: 5.', null, { allowRepeat: true });
+    assert.equal(inv1, inv2);
 });
 
 test('ExperienceEngine ranks reliable faster methods higher and GoalEngine repairs damaged assets first', () => {

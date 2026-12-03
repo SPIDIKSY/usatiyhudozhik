@@ -1,5 +1,6 @@
 import { classify } from './harness/request-policy.js';
 import { executeRequest, readOnly, isWork } from './harness/requests.js';
+import { isOwnerUsername } from './harness/player-config.js';
 import { installStatus } from './harness/status.js';
 import { attachVoice, voiceContext } from '../voice/bridge.js';
 import { IslandHarness } from './harness/controller.js';
@@ -218,13 +219,17 @@ export class Agent {
             respondFunc(username, message);
         });
 
-        // Set up auto-eat
+        // Set up auto-eat (disabled while Harness ReflexEngine manages hunger/survival to prevent motion races)
         this.bot.autoEat.setOpts({
             priority: 'foodPoints',
             minHunger: 14,
             bannedFood: ["rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "chicken"]
         });
-        this.bot.autoEat.enableAuto();
+        if (!this.harness?.runtime?.reflexEngine) {
+            this.bot.autoEat.enableAuto();
+        } else {
+            this.bot.autoEat.disableAuto?.();
+        }
 
         if (save_data?.self_prompt && !this.harness?.state.region) {
             if (init_message) {
@@ -290,29 +295,32 @@ export class Agent {
     async handleMessage(source, message, max_responses=null) {
         if(!this.harness)return this._handleMessage(source,message,max_responses);
         if(!message)return false;
-        const owner=source==='SPIDIDY', voice=voiceContext.getStore()?.agent===this;
+        const owner=isOwnerUsername(source), voice=voiceContext.getStore()?.agent===this;
         let text=String(message);
         const h3Intent=this.harness.runtime?.intentEngine?.classify(source,text);
         let kind=classify(text);
         if(source==='system'||source===this.name){if(this.harness.state.region||this._foregroundPending)return false;return this._handleMessage(source,text,max_responses);}
         if(voice&&containsCommand(text))return false;
         if(owner&&h3Intent?.intent==='compound_control'&&h3Intent.tailText){
-            this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.cancelPlanning?.();this.hudPhase='Переключается';
+            this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.harness.runtime?.modelRouter?.cancelScope?.('plan','compound_control');this.hudPhase='Переключается';
+            this.harness.runtime.executor?.cancel?.('compound_control');
             this.harness.runtime.motionArbiter.stopAll('compound_control');
             await this.harness.pause('Переключение по составной команде');
             text=h3Intent.tailText;
             kind=classify(text);
-        }else if(owner&&(kind==='stop'||/^!islandpause[.!\s]*$/i.test(text)||/^!stop[.!\s]*$/i.test(text))){
-            this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.cancelPlanning?.();this.hudPhase='Останавливается';
+        }else if(owner&&(kind==='stop'||h3Intent?.intent==='stop'||/^!islandpause[.!\s]*$/i.test(text)||/^!stop[.!\s]*$/i.test(text))){
+            this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.harness.runtime?.modelRouter?.cancelScope?.('plan','stop_command');this.hudPhase='Останавливается';
+            this.harness.runtime?.executor?.cancel?.('stop_command');
             this.harness.runtime?.motionArbiter?.stopAll('stop_command');
             await this.harness.pause('Остановлен владельцем; самозащита активна');
             await this.routeResponse(source,'Остановился. Самозащита остаётся включена.');return true;
         }
         const control=await this.harness.control(source,text);
-        if(control?.handled){if(owner&&!control.readonly){this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.cancelPlanning?.();}await this.routeResponse(source,control.text);return true;}
+        if(control?.handled){if(owner&&!control.readonly){this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.harness.runtime?.modelRouter?.cancelScope?.('plan','island_control');}await this.routeResponse(source,control.text);return true;}
         const readonly=await readOnly(this,source,text,kind);
         if(readonly!==null){await this.routeResponse(source,readonly);return true;}
-        if(h3Intent?.intent==='read_query'||h3Intent?.intent==='identity'){
+        if(h3Intent?.intent==='read_query'||h3Intent?.intent==='identity'||h3Intent?.intent==='note'){
+            if(h3Intent.intent==='note'){const noteReply=await readOnly(this,source,text,'note');if(noteReply!==null){await this.routeResponse(source,noteReply);return true;}}
             const h3Reply=await this.harness.runtime?.handleInboundText(source,text);
             if(h3Reply?.handled&&h3Reply.reply){await this.routeResponse(source,h3Reply.reply);return true;}
         }
@@ -323,7 +331,7 @@ export class Agent {
             const okChat=await executeRequest(this,source,text,kind,this._foregroundVersion||0,{memoryHits:snapHits,parallelChat:true});
             return okChat;
         }
-        if(work){this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.cancelPlanning?.();this.legacyStopGeneration++;this.actions.cancelResume();
+        if(work){this._foregroundVersion=(this._foregroundVersion||0)+1;this.cancelVoicePlayback?.();this.harness.runtime?.modelRouter?.cancelScope?.('plan','new_work');this.legacyStopGeneration++;this.actions.cancelResume();
             if(!this.actions.currentActionLabel.startsWith('mode:'))await this.actions.stop();}
         if((this._foregroundPending||0)>=4){await this.routeResponse(source,'Слишком много запросов. Повтори через секунду.');return false;}
         this._foregroundPending=(this._foregroundPending||0)+1;
