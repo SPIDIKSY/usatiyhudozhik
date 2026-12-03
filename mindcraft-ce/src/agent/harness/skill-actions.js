@@ -599,5 +599,45 @@ export function createDefaultSkillActions(agent, runtime) {
                 ? { ok: true, status: 'ok', message: 'Осмотрел участок острова' }
                 : { ok: false, status: nav.status || 'failed', reason: nav.reason || 'explore_failed' };
         },
+
+        hitPlayer: async (ctx, args = {}) => {
+            const bot = getBot();
+            const player = args.player || getPrimaryOwner();
+            const ent = bot?.players?.[player]?.entity;
+            if (!ent || bot.entity.position.distanceTo(ent.position) > 3) {
+                return { ok: false, status: 'out_of_range', reason: 'player_too_far' };
+            }
+            const lease = resolveToken(ctx, arbiter, 'skill:hit', MOTION_PRIORITY.MANUAL, `Удар ${player}`);
+            if (!lease.ok) return { ok: false, status: 'blocked', reason: 'arbiter_blocked', blockedBy: lease.blockedBy };
+            try {
+                if (arbiter && lease.token != null) {
+                    const looked = await arbiter.lookAt(lease.token, ent.position.offset(0, 1, 0));
+                    if (!looked) return { ok: false, status: 'preempted', reason: 'motion_preempted' };
+                } else {
+                    await bot.lookAt?.(ent.position.offset(0, 1, 0));
+                }
+                bot.attack?.(ent);
+                return { ok: true, status: 'ok', message: 'Удар отправлен.' };
+            } finally {
+                lease.release();
+            }
+        },
+
+        jumpOnce: async (ctx) => {
+            const bot = getBot();
+            if (!bot) return { ok: false, status: 'no_bot', reason: 'no_bot' };
+            const lease = resolveToken(ctx, arbiter, 'skill:jump', MOTION_PRIORITY.MANUAL, 'Прыжок');
+            if (!lease.ok) return { ok: false, status: 'blocked', reason: 'arbiter_blocked', blockedBy: lease.blockedBy };
+            try {
+                if (arbiter && lease.token != null) arbiter.setControlState(lease.token, 'jump', true);
+                else bot.setControlState?.('jump', true);
+                await new Promise((r) => setTimeout(r, 350));
+                return { ok: true, status: 'ok', message: 'Подпрыгнул.' };
+            } finally {
+                if (arbiter && lease.token != null) arbiter.setControlState(lease.token, 'jump', false);
+                else bot.setControlState?.('jump', false);
+                lease.release();
+            }
+        },
     };
 }

@@ -244,6 +244,20 @@ export function registerDefaultSkills(registry, actions = {}) {
             timeoutMs: 60000,
             run: (ctx, args) => (actions.exploreArea ? actions.exploreArea(ctx, args) : { ok: false, status: 'not_bound', reason: 'not_bound' }),
         },
+        {
+            id: 'hit_player',
+            nameRu: 'Один удар игроку',
+            domain: 'social',
+            timeoutMs: 10000,
+            run: (ctx, args) => (actions.hitPlayer ? actions.hitPlayer(ctx, args) : { ok: false, status: 'not_bound', reason: 'not_bound' }),
+        },
+        {
+            id: 'jump_once',
+            nameRu: 'Прыжок',
+            domain: 'navigation',
+            timeoutMs: 10000,
+            run: (ctx, args) => (actions.jumpOnce ? actions.jumpOnce(ctx, args) : { ok: false, status: 'not_bound', reason: 'not_bound' }),
+        },
     ];
 
     for (const def of defaults) {
