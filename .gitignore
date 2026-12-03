@@ -31,6 +31,7 @@ voice/models/
 *.gguf
 *.bin
 *.jar
+!hudojnik-client-mod/gradle/wrapper/gradle-wrapper.jar
 *.zip
 *.tgz
 *.wav

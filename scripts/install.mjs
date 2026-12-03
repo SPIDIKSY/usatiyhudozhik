@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,17 +19,23 @@ function getFlagValue(flag) {
     return idx >= 0 ? process.argv[idx + 1] || null : null;
 }
 
+function spawnTool(cmd, args, opts) {
+    if (process.platform === 'win32' && /\.(bat|cmd)$/i.test(cmd)) {
+        return spawnSync('cmd.exe', ['/d', '/c', cmd, ...args], opts);
+    }
+    return spawnSync(cmd, args, opts);
+}
+
 function runCmd(cmd, args, cwd = ROOT) {
-    const useShell = process.platform === 'win32' && /\.(bat|cmd)$/i.test(cmd);
-    const res = spawnSync(cmd, args, { cwd, stdio: 'inherit', shell: useShell });
+    const res = spawnTool(cmd, args, { cwd, stdio: 'inherit' });
     if (res.error) throw res.error;
     if (res.status !== 0) {
         throw new Error(`Command failed (${res.status}): ${cmd} ${args.join(' ')}`);
     }
 }
 
-function captureCmd(cmd, args) {
-    const res = spawnSync(cmd, args, { encoding: 'utf8' });
+function captureCmd(cmd, args, cwd = ROOT) {
+    const res = spawnTool(cmd, args, { cwd, encoding: 'utf8' });
     return { ok: res.status === 0, stdout: `${res.stdout || ''}\n${res.stderr || ''}`.trim() };
 }
 
@@ -42,17 +49,43 @@ function checkJava25() {
     console.log(`[OK] Java ${major}`);
 }
 
+function sha256File(filePath) {
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
 function installNodeDeps(dirName) {
     const dir = path.join(ROOT, dirName);
     const nm = path.join(dir, 'node_modules');
-    if (fs.existsSync(nm) && !FORCE_NPM) {
-        console.log(`[SKIP] ${dirName}/node_modules уже установлен (--force-npm для переустановки)`);
+    const lockPath = path.join(dir, 'package-lock.json');
+    const hasLock = fs.existsSync(lockPath);
+    const stampPath = path.join(nm, '.hudojnik-lock.sha256');
+    const currentLockHash = hasLock ? sha256File(lockPath) : null;
+    const savedLockHash = fs.existsSync(stampPath) ? fs.readFileSync(stampPath, 'utf8').trim() : null;
+    const lockMatched = !hasLock || !savedLockHash || savedLockHash === currentLockHash;
+
+    let patchesOk = true;
+    if (fs.existsSync(nm) && !FORCE_NPM && fs.existsSync(path.join(dir, 'patches'))) {
+        const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+        const patchCheck = captureCmd(npxCmd, ['patch-package', '--error-on-fail'], dir);
+        patchesOk = patchCheck.ok;
+        if (!patchesOk) {
+            console.warn(`[WARN] Патчи в ${dirName} не совпадают с node_modules, выполняю переустановку...`);
+        }
+    }
+
+    if (fs.existsSync(nm) && !FORCE_NPM && lockMatched && patchesOk) {
+        if (currentLockHash && !savedLockHash) {
+            fs.writeFileSync(stampPath, currentLockHash);
+        }
+        console.log(`[SKIP] ${dirName}/node_modules актуален (--force-npm для переустановки)`);
         return;
     }
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const hasLock = fs.existsSync(path.join(dir, 'package-lock.json'));
     console.log(`[STEP] Установка Node-зависимостей в ${dirName}...`);
     runCmd(npmCmd, [hasLock ? 'ci' : 'install'], dir);
+    if (currentLockHash && fs.existsSync(nm)) {
+        fs.writeFileSync(stampPath, currentLockHash);
+    }
 }
 
 async function ensurePiperModel() {
@@ -60,22 +93,37 @@ async function ensurePiperModel() {
     fs.mkdirSync(modelsDir, { recursive: true });
     for (const file of PIPER_FILES) {
         const dest = path.join(modelsDir, file);
-        if (fs.existsSync(dest) && fs.statSync(dest).size > 1024) continue;
-        console.log(`[STEP] Скачивание голосовой модели ${file}...`);
-        const res = await fetch(`${PIPER_BASE}/${file}?download=true`);
-        if (!res.ok) {
-            console.warn(`[WARN] Не удалось скачать ${file}: HTTP ${res.status} (останется Silero fallback)`);
-            continue;
+        const minSize = file.endsWith('.onnx') ? 1024 * 1024 : 256;
+        if (fs.existsSync(dest) && fs.statSync(dest).size >= minSize) {
+            if (!file.endsWith('.json')) continue;
+            try {
+                JSON.parse(fs.readFileSync(dest, 'utf8'));
+                continue;
+            } catch {
+                // Redownload corrupted config JSON
+            }
         }
-        const buf = Buffer.from(await res.arrayBuffer());
-        fs.writeFileSync(dest, buf);
+        console.log(`[STEP] Скачивание голосовой модели ${file}...`);
+        try {
+            const res = await fetch(`${PIPER_BASE}/${file}?download=true`);
+            if (!res.ok) {
+                console.warn(`[WARN] Не удалось скачать ${file}: HTTP ${res.status} (останется Silero fallback)`);
+                continue;
+            }
+            const buf = Buffer.from(await res.arrayBuffer());
+            fs.writeFileSync(dest, buf);
+        } catch (err) {
+            console.warn(`[WARN] Ошибка загрузки ${file}: ${err?.message || err} (останется Silero fallback)`);
+        }
     }
 }
 
 function findPythonCommand() {
     const candidates = process.platform === 'win32' ? ['py', 'python', 'python3'] : ['python3', 'python'];
     for (const cmd of candidates) {
-        const args = cmd === 'py' ? ['-3', '--version'] : ['--version'];
+        const args = cmd === 'py'
+            ? ['-3', '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)']
+            : ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'];
         if (captureCmd(cmd, args).ok) return cmd;
     }
     return null;
@@ -113,6 +161,10 @@ function buildClientMod() {
     if (SKIP_MOD) return console.log('[SKIP] Сборка Fabric-мода (--skip-mod)');
     checkJava25();
     const modDir = path.join(ROOT, 'hudojnik-client-mod');
+    const wrapperJar = path.join(modDir, 'gradle', 'wrapper', 'gradle-wrapper.jar');
+    if (!fs.existsSync(wrapperJar)) {
+        throw new Error(`Отсутствует ${wrapperJar}. Проверь целостность репозитория hudojnik-client-mod.`);
+    }
     const wrapper = process.platform === 'win32' ? path.join(modDir, 'gradlew.bat') : path.join(modDir, 'gradlew');
     if (process.platform !== 'win32') {
         try { fs.chmodSync(wrapper, 0o755); } catch { /* ignore */ }
@@ -120,12 +172,15 @@ function buildClientMod() {
     console.log('[STEP] Сборка клиентского мода Fabric 26.3...');
     runCmd(wrapper, ['build', '--no-daemon'], modDir);
     const builtJar = path.join(modDir, 'build', 'libs', 'hudojnik-control-1.0.0.jar');
+    if (!fs.existsSync(builtJar) || fs.statSync(builtJar).size < 1024) {
+        throw new Error(`Сборка завершилась, но итоговый файл мода не найден: ${builtJar}`);
+    }
     const customModsDir = getFlagValue('--mods-dir');
-    if (customModsDir && fs.existsSync(builtJar)) {
+    if (customModsDir) {
         fs.mkdirSync(customModsDir, { recursive: true });
         fs.copyFileSync(builtJar, path.join(customModsDir, 'hudojnik-control-1.0.0.jar'));
         console.log(`[OK] Мод скопирован в ${customModsDir}`);
-    } else if (fs.existsSync(builtJar)) {
+    } else {
         console.log(`[OK] Готовый мод: ${builtJar}`);
     }
 }
@@ -139,6 +194,16 @@ function setupKeysTemplate() {
     }
 }
 
+function parseOllamaModels(stdout) {
+    return new Set(
+        String(stdout || '')
+            .split(/\r?\n/)
+            .slice(1)
+            .map((line) => line.trim().split(/\s+/)[0])
+            .filter(Boolean)
+    );
+}
+
 function setupOllama() {
     if (SKIP_OLLAMA) return console.log('[SKIP] Настройка Ollama (--skip-ollama)');
     const check = captureCmd('ollama', ['list']);
@@ -146,9 +211,10 @@ function setupOllama() {
         console.warn('[WARN] Ollama не запущена или не установлена — модели можно подтянуть позже: ollama pull qwen3:4b-instruct && ollama pull qwen3-coder:30b && ollama pull embeddinggemma');
         return;
     }
-    const existing = check.stdout;
+    const installed = parseOllamaModels(check.stdout);
+    const hasModel = (name) => installed.has(name) || (!name.includes(':') && installed.has(`${name}:latest`));
     const ensurePull = (model) => {
-        if (existing.includes(model.split(':')[0]) && existing.includes(model)) {
+        if (hasModel(model)) {
             console.log(`[OK] Ollama модель ${model} уже есть`);
             return;
         }
@@ -158,11 +224,14 @@ function setupOllama() {
     ensurePull('qwen3:4b-instruct');
     ensurePull('embeddinggemma');
     ensurePull('qwen3-coder:30b');
-    if (!existing.includes('hudojnik-instruct')) {
+    const modelfile = path.join(ROOT, 'mindcraft-ce', 'Modelfile.hudojnik');
+    if (!hasModel('hudojnik-instruct') && fs.existsSync(modelfile)) {
         console.log('[STEP] Создание профиля Ollama hudojnik-instruct...');
         runCmd('ollama', ['create', 'hudojnik-instruct', '-f', 'mindcraft-ce/Modelfile.hudojnik'], ROOT);
-    } else {
+    } else if (hasModel('hudojnik-instruct')) {
         console.log('[OK] Модель hudojnik-instruct уже создана');
+    } else {
+        console.warn(`[WARN] Не найден ${modelfile}, профиль hudojnik-instruct не создан.`);
     }
 }
 

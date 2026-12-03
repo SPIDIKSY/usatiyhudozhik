@@ -46,13 +46,13 @@ face in the current world. If its search returns `NoPath`, collection first
 approaches an adjacent position with `GoalGetToBlock`, letting pathfinder tunnel
 to the ore. It then checks visibility and reach again before harvesting.
 
-## Mineflayer 4.39.0
+## Mineflayer 4.42.10
 
 The former 4.37.1 placement-timeout patch has been removed. The current upstream
 implementation detects rejected placement and waits for server responses. A
 500 ms timeout and speculative block state would undermine that confirmation.
 
-The 4.39.0 crafting patch confirms modern crafting clicks with authoritative
+The 4.42.10 crafting patch (rebased from 4.39.0) confirms modern crafting clicks with authoritative
 window snapshots instead of waiting for a result-slot change that the server
 may not send. Inventory-grid crafts also confirm the final put-away click,
 just as crafting-table crafts do. Original errors retain their stack traces.
@@ -66,7 +66,7 @@ longer writes speculative air locally, which could resolve collection before the
 server broke the block. A missing confirmation rejects after five seconds;
 interruption removes the block listener and settles the pending dig.
 
-## Prismarine-block 1.23.0
+## Prismarine-block 1.23.0 and nested mineflayer/prismarine-block 1.23.1
 
 Modern block materials can describe tool-tier restrictions such as
 `incorrect_for_wooden_tool` instead of mining-speed categories. When a block's

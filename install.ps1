@@ -3,7 +3,8 @@
     [string]$ModsDir = "",
     [switch]$SkipVoice,
     [switch]$SkipMod,
-    [switch]$SkipOllama
+    [switch]$SkipOllama,
+    [switch]$ForceNpm
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,7 +35,15 @@ Ensure-WingetPackage "java" "EclipseAdoptium.Temurin.25.JDK" "Java 25 JDK" {
     return ($out -match 'version "(\d+)' -and [int]$Matches[1] -ge 25)
 }
 if (-not $SkipVoice) {
-    Ensure-WingetPackage "python" "Python.Python.3.12" "Python 3.12"
+    Ensure-WingetPackage "python" "Python.Python.3.12" "Python 3.10+" {
+        foreach ($cmd in @("py", "python", "python3")) {
+            if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { continue }
+            $args = if ($cmd -eq "py") { @("-3", "-c", "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)") } else { @("-c", "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)") }
+            & $cmd @args 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { return $true }
+        }
+        return $false
+    }
 }
 
 if (-not (Test-Path "mindcraft-ce\package.json")) {
@@ -54,6 +63,7 @@ if ($ModsDir) { $nodeArgs += @("--mods-dir", $ModsDir) }
 if ($SkipVoice) { $nodeArgs += "--skip-voice" }
 if ($SkipMod) { $nodeArgs += "--skip-mod" }
 if ($SkipOllama) { $nodeArgs += "--skip-ollama" }
+if ($ForceNpm) { $nodeArgs += "--force-npm" }
 
 & node @nodeArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
