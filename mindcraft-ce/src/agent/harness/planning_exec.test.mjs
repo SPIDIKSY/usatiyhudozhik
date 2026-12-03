@@ -45,7 +45,7 @@ test('AdaptiveExecutor recovers from pickaxe breakage at 12/32, crafts spare pic
         craftItem: (_ctx, args) => {
             actionsLog.push(`craft:${args.item}`);
             counts[args.item] = (counts[args.item] || 0) + (args.count || 1);
-            return { ok: true };
+            return { ok: true, progressCount: args.count || 1 };
         },
         placeStation: (_ctx, args) => {
             workstations.push({ name: args.block, distance: 1 });
@@ -236,13 +236,13 @@ test('AdaptiveExecutor supports real suspend/resume, cancel without auto-resume,
         retryPauseMs: 0,
     });
     const origCraft = suspendReg.get('craft_item');
-    origCraft.run = () => {
+    origCraft.run = (_ctx, args) => {
         stepCalls++;
         if (stepCalls === 1) {
             suspendExec.suspend('creeper');
             setTimeout(() => suspendExec.resume(), 20);
         }
-        return { ok: true };
+        return { ok: true, progressCount: args?.count || 1 };
     };
     const resResumed = await suspendExec.executePlan('s1', 'два шага', {
         ok: true,
@@ -256,11 +256,11 @@ test('AdaptiveExecutor supports real suspend/resume, cancel without auto-resume,
 
     // Cancel while suspended clears activeTask and never resumes
     let cancelCalls = 0;
-    origCraft.run = () => {
+    origCraft.run = (_ctx, args) => {
         cancelCalls++;
         suspendExec.suspend('lava');
         setTimeout(() => suspendExec.cancel('stop_command'), 20);
-        return { ok: true };
+        return { ok: true, progressCount: args?.count || 1 };
     };
     const resCancelled = await suspendExec.executePlan('s2', 'отмена', {
         ok: true,

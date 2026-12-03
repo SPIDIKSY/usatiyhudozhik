@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  node-tests:
-    name: Node.js, Patches & Harness 3.0 Tests
+  node-tests-linux:
+    name: Node.js, Patches & Harness 3.0 Tests (Ubuntu)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -26,6 +26,30 @@ jobs:
           cache-dependency-path: mindcraft-ce/package-lock.json
       - name: Install dependencies and verify patches
         run: npm ci
+      - name: Verify patch-package state
+        run: npx patch-package --error-on-fail
+      - name: Lint Harness 3.0 and Voice bridge
+        run: npm run lint:harness
+      - name: Run all Mindcraft and Harness tests
+        run: npm test
+
+  node-tests-windows:
+    name: Node.js, Patches & Harness 3.0 Tests (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: mindcraft-ce
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: mindcraft-ce/package-lock.json
+      - name: Install dependencies and verify patches
+        run: npm ci
+      - name: Verify patch-package state
+        run: npx patch-package --error-on-fail
       - name: Lint Harness 3.0 and Voice bridge
         run: npm run lint:harness
       - name: Run all Mindcraft and Harness tests
@@ -60,8 +84,7 @@ jobs:
           python-version: '3.12'
       - name: Syntax check Python voice scripts
         run: python -m py_compile voice/voice_engine.py voice/voice_text.py
-      - name: Validate JSON configs
+      - name: Validate JSON configs and install script syntax
         run: |
-          node -e "for (const f of ['mindcraft-ce/andy.json', 'mindcraft-ce/keys.example.json', 'mindcraft-ce/package.json', 'VoiceTest/package.json']) JSON.parse(require('fs').readFileSync(f, 'utf8'));"
-          node -e "import('./scripts/install.mjs').catch(()=>{});" || true
+          node -e "const fs=require('fs'); for (const f of ['mindcraft-ce/andy.json', 'mindcraft-ce/keys.example.json', 'mindcraft-ce/package.json', 'VoiceTest/package.json']) JSON.parse(fs.readFileSync(f, 'utf8'));"
           node --check scripts/install.mjs
