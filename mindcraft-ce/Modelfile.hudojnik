@@ -1,4 +1,4 @@
-FROM hudojnik:latest
+FROM qwen3:4b-instruct
 TEMPLATE """
 {{- $lastUserIdx := -1 -}}
 {{- range $idx, $msg := .Messages -}}

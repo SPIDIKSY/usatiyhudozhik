@@ -2,11 +2,20 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VoiceRadioManager } from './radio.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+export function resolveVoicePython(rootDir = ROOT_DIR) {
+    if (process.env.VOICE_PYTHON) return process.env.VOICE_PYTHON;
+    const candidates = process.platform === 'win32'
+        ? [path.join(rootDir, 'voice/.venv/Scripts/python.exe'), path.join(rootDir, 'voice/.venv/bin/python'), 'python']
+        : [path.join(rootDir, 'voice/.venv/bin/python'), path.join(rootDir, 'voice/.venv/bin/python3'), 'python3'];
+    return candidates.find((p) => !path.isAbsolute(p) || fs.existsSync(p)) || candidates[candidates.length - 1];
+}
 const require = createRequire(import.meta.url);
 const plugin = require(path.join(ROOT_DIR, 'VoiceTest/package/lib/index.js'));
 
@@ -38,7 +47,7 @@ export function attachVoice(agent) {
     agent.cancelVoicePlayback=()=>{playbackEpoch++;radio.interruptAllSpeech('voice_playback_cancelled');};
 
     const engine = spawn(
-        path.join(ROOT_DIR, 'voice/.venv/Scripts/python.exe'),
+        resolveVoicePython(),
         ['-u', path.join(ROOT_DIR, 'voice/voice_engine.py')],
         {
             env: {
