@@ -1,0 +1,54 @@
+# Зависимости и окружения
+node_modules/
+.venv/
+venv/
+__pycache__/
+.gradle/
+build/
+.cache/
+
+# Веса моделей, аудио и бинарники
+models/
+*.onnx
+*.onnx.json
+*.pt
+*.pth
+*.safetensors
+*.gguf
+*.ckpt
+*.bin
+*.h5
+*.pb
+*.jar
+*.zip
+*.7z
+*.tar*
+*.tgz
+*.exe
+*.dll
+*.wav
+*.mp3
+*.mp4
+*.mov
+
+# Локальное состояние, базы, логи и резервные копии
+bots/
+hudojnik-backups/
+diagnostics/
+*.sqlite
+*.sqlite-*
+*.log
+*.jsonl
+*.backup.*
+*-report.json
+*-before-fix.json
+package-lock.json
+keys.json
+
+# Черновые и устаревшие эксперименты вне рабочего стека
+PatchesBackup/
+PatchTest/
+Test263/
+ViaProxy/
+VoiceTest/official-svc/
+VoiceTest/package-backup-v18/

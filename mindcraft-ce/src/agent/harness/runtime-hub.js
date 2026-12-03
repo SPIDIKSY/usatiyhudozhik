@@ -1,0 +1,232 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import pf from 'mineflayer-pathfinder';
+import { HearingEngine } from './hearing.js';
+import { WorldEngine } from './world-engine.js';
+import { MemoryEngine, migrateLegacyMemory } from './memory-engine.js';
+import { AssetRegistry } from './asset-registry.js';
+import { MotionArbiter, MOTION_PRIORITY } from './motion-arbiter.js';
+import { ReflexEngine } from './reflex-engine.js';
+import { SkillRegistry, registerDefaultSkills } from './skill-registry.js';
+import { TaskMemory } from './task-memory.js';
+import { ResourceReservation } from './resource-reservation.js';
+import { PreparationEngine } from './preparation.js';
+import { HybridPlanner } from './planner.js';
+import { AdaptiveExecutor } from './adaptive-executor.js';
+import { IntentEngine } from './intent-engine.js';
+import { ExperienceEngine } from './experience-engine.js';
+import { GoalEngine } from './goal-engine.js';
+import { ContextCompiler } from './context-compiler.js';
+import { ModelRouter } from './model-router.js';
+import { createLlmRuntime } from './llm-runtime.js';
+import { Observability } from './observability.js';
+import { escapeWater, navigateSafely } from './navigation.js';
+import { CloudModelBridge } from './cloud-bridge.js';
+import { VoiceRadioManager } from '../../voice/radio.js';
+import { disableVeinminerForBot } from './veinminer-guard.js';
+
+function createDefaultSkillActions(agent, runtime) {
+    return {
+        escapeWater: () => escapeWater(agent.bot, runtime.motionArbiter),
+        navigateTo: (_ctx, args) => {
+            if (!agent.bot?.pathfinder) return { ok: false, status: 'no_pathfinder', reason: 'no_pathfinder' };
+            const goal = new pf.goals.GoalNear(args.x, args.y, args.z, args.range || 2);
+            return navigateSafely(agent.bot, goal, {
+                arbiter: runtime.motionArbiter,
+                assetRegistry: runtime.assetRegistry,
+            });
+        },
+        inspectAsset: (_ctx, args) => {
+            const verified = runtime.assetRegistry.verifyInLoadedWorld(agent.bot);
+            const match = verified.find((v) => v.assetKey === args.assetKey);
+            return { ok: true, status: match?.status || 'verified' };
+        },
+        equipItem: async (_ctx, args) => {
+            const items = typeof agent.bot?.inventory?.items === 'function' ? agent.bot.inventory.items() : [];
+            const item = items.find((i) => i.name === args.item);
+            if (!item || typeof agent.bot?.equip !== 'function') {
+                return { ok: false, reason: 'item_not_in_inventory' };
+            }
+            await agent.bot.equip(item, 'hand');
+            return { ok: true };
+        },
+    };
+}
+
+export class HarnessRuntimeHub {
+    constructor(agent, options = {}) {
+        this.agent = agent;
+        this.agentName = options.agentName || agent?.name || 'UsatyiHudojnik';
+        const botDir = options.botDir || (agent?.name ? path.resolve('bots', agent.name) : null);
+        const hasBotDir = Boolean(botDir && fs.existsSync(botDir));
+        const sqlitePath = options.sqlitePath || (hasBotDir ? path.join(botDir, 'cognition.sqlite') : ':memory:');
+        const logPath = options.logPath !== undefined
+            ? options.logPath
+            : (hasBotDir ? path.join(botDir, 'logs', 'harness-events.jsonl') : null);
+
+        this.observability = new Observability({ logPath });
+        this.llmRuntime = createLlmRuntime({
+            backend: process.env.HUDOJNIK_RUNTIME || 'ollama',
+            model: options.model || 'hudojnik-instruct',
+            observability: this.observability,
+        });
+        this.memoryEngine = new MemoryEngine(sqlitePath, {
+            namespace: this.agentName,
+            embedder: process.env.HUDOJNIK_EMBED_MEMORY === '0' || options.disableEmbedder
+                ? null
+                : (text) => this.llmRuntime.embed(text),
+        });
+        this.assetRegistry = new AssetRegistry(this.memoryEngine.db, { namespace: this.agentName });
+        this.taskMemory = new TaskMemory(this.memoryEngine.db, { namespace: this.agentName });
+        this.experienceEngine = new ExperienceEngine(this.memoryEngine.db, { namespace: this.agentName });
+
+        if (botDir && fs.existsSync(botDir) && options.migrate !== false) {
+            migrateLegacyMemory(botDir, this.memoryEngine);
+            const islandFile = path.join(botDir, 'island-state.json');
+            if (fs.existsSync(islandFile)) {
+                try {
+                    const island = JSON.parse(fs.readFileSync(islandFile, 'utf8'));
+                    this.assetRegistry.seedFromIslandState(island);
+                } catch {
+                    // Non-fatal startup fallback
+                }
+            }
+        }
+
+        this.hearing = new HearingEngine(agent?.bot || null);
+        this.motionArbiter = new MotionArbiter(agent?.bot || null);
+        this.worldEngine = new WorldEngine(agent || null, {
+            hearing: this.hearing,
+            assetRegistry: this.assetRegistry,
+            motionArbiter: this.motionArbiter,
+        });
+
+        this.reservation = new ResourceReservation();
+        this.preparation = new PreparationEngine();
+        this.skillRegistry = registerDefaultSkills(
+            new SkillRegistry(),
+            options.skillActions || createDefaultSkillActions(agent || {}, this)
+        );
+        this.planner = new HybridPlanner({
+            preparation: this.preparation,
+            assetRegistry: this.assetRegistry,
+            experienceEngine: this.experienceEngine,
+        });
+        this.executor = new AdaptiveExecutor({
+            skillRegistry: this.skillRegistry,
+            planner: this.planner,
+            worldEngine: this.worldEngine,
+            taskMemory: this.taskMemory,
+            memoryEngine: this.memoryEngine,
+            reservation: this.reservation,
+            observability: this.observability,
+        });
+        this.reflexEngine = new ReflexEngine(agent || null, {
+            arbiter: this.motionArbiter,
+            hearing: this.hearing,
+            worldEngine: this.worldEngine,
+            observability: this.observability,
+            onSuspend: (hazard) => this.executor.suspend(hazard.kind),
+            onResume: () => this.executor.resume(),
+        });
+
+        this.intentEngine = new IntentEngine({ botName: this.agentName });
+        this.goalEngine = new GoalEngine({
+            assetRegistry: this.assetRegistry,
+            experienceEngine: this.experienceEngine,
+        });
+        this.contextCompiler = new ContextCompiler({ observability: this.observability });
+        this.cloudBridge = new CloudModelBridge({ observability: this.observability });
+        this.modelRouter = new ModelRouter({
+            localRuntime: this.llmRuntime,
+            cloudEnabled: process.env.HUDOJNIK_CLOUD === '1',
+            cloudHandler: options.cloudHandler || null,
+            observability: this.observability,
+        });
+        this.voiceRadio = null;
+    }
+
+    attachBot(bot) {
+        if (!bot) return;
+        this.hearing.bot = bot;
+        this.worldEngine.bot = bot;
+        this.motionArbiter.bot = bot;
+        this.reflexEngine.bot = bot;
+        this.hearing.attach();
+        this.reflexEngine.attach();
+        disableVeinminerForBot(bot);
+        if (bot.voicechat) {
+            this.voiceRadio = new VoiceRadioManager(bot);
+            void this.voiceRadio.ensureRadioChannel();
+        }
+        bot.harness3 = this;
+    }
+
+    async handleInboundText(sender, rawText, legacyHandler = null) {
+        const classified = this.intentEngine.classify(sender, rawText);
+        this.observability.logEvent('intent_classified', {
+            sender,
+            intent: classified.intent,
+            action: classified.action || null,
+            authorized: classified.authorized ?? null,
+        });
+
+        if (classified.intent === 'ignore') return { handled: true, reply: null };
+
+        if (classified.intent === 'stop' && classified.authorized) {
+            this.voiceRadio?.interruptAllSpeech('stop_command');
+            this.motionArbiter.stopAll('stop_command');
+            if (legacyHandler) await legacyHandler(sender, rawText, classified);
+            const reply = this.intentEngine.antiRepeat.guard('Стою, всё остановил.');
+            return { handled: true, interrupted: true, reply, classified };
+        }
+
+        if (classified.intent === 'compound_control' && classified.authorized) {
+            this.voiceRadio?.interruptAllSpeech('compound_control');
+            this.motionArbiter.stopAll('compound_control');
+            if (legacyHandler) {
+                await legacyHandler(sender, classified.tailText || rawText, classified.nextIntent);
+            }
+            const reply = this.intentEngine.antiRepeat.guard(`Остановился, выполняю: ${classified.tailText}`);
+            return { handled: true, interrupted: true, forwardedTail: classified.tailText, reply, classified };
+        }
+
+        if (classified.intent === 'identity' || classified.intent === 'read_query') {
+            const snap = this.worldEngine.capture();
+            const rawReply = this.intentEngine.answerDeterministicQuery(
+                classified,
+                snap,
+                this.assetRegistry,
+                this.hearing
+            );
+            const reply = this.intentEngine.antiRepeat.guard(rawReply);
+            return { handled: true, readOnly: true, skippedLLM: true, reply, classified };
+        }
+
+        if (classified.intent === 'task' && !classified.authorized) {
+            const reply = this.intentEngine.antiRepeat.guard(
+                classified.identity?.role === 'dog_companion'
+                    ? 'PiDiDi, команды мне только SPIDIDY даёт, не борзей.'
+                    : 'Слушаю только поручения владельца SPIDIDY.'
+            );
+            return { handled: true, denied: true, reply, classified };
+        }
+
+        return { handled: false, classified };
+    }
+
+    runSafeReflexTick(now = Date.now()) {
+        return this.reflexEngine.tick(now);
+    }
+
+    acquireTaskMotion(owner, reason) {
+        return this.motionArbiter.acquire(owner, MOTION_PRIORITY.TASK, reason);
+    }
+
+    dispose() {
+        this.hearing.detach();
+        this.reflexEngine.detach();
+        void this.voiceRadio?.leaveRadioChannel?.();
+        this.memoryEngine.close();
+    }
+}

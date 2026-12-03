@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "hudojnik_control",
+  "version": "${version}",
+  "name": "Усатый Художник — Панель управления",
+  "description": "Клиентская панель управления ботом Усатый Художник (локальный MindServer API).",
+  "authors": ["SPIDIDY"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.hudojnik.client.HudojnikClientMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

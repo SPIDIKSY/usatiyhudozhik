@@ -1,0 +1,16 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {classify,localPlan,validatePlan,planAllowed} from './request-policy.js';import {actionbar} from './status.js';
+const registry={birch_log:{},stone_pickaxe:{},birch_planks:{}};
+test('inventory query never starts gathering',()=>assert.equal(classify('У тебя есть дерево?'),'inventory'));
+test('direct identity without LLM',()=>assert.equal(classify('Как тебя зовут?'),'identity'));
+test('stop while action or speech in progress',()=>assert.equal(classify('Усатый, стоп, пожалуйста!'),'stop'));
+test('stop negation is not stop',()=>assert.equal(classify('Не останавливайся'),'chat'));
+test('follow distinct from approach',()=>{assert.deepEqual(localPlan('Алло, иди за мной'),[{op:'follow'}]);assert.deepEqual(localPlan('Иди ко мне'),[{op:'approach'}]);});
+test('specific gather and amount',()=>assert.deepEqual(localPlan('Наруби три березовых бревна'),[{op:'gather',item:'birch_log',count:3}]));
+test('gather and give one plan',()=>assert.deepEqual(localPlan('Наруби три березовых бревна и отдай их мне'),[{op:'gather',item:'birch_log',count:3},{op:'give',item:'birch_log',count:3}]));
+test('house is a full scenario, not merely planks',()=>assert.deepEqual(localPlan('Скрафти доски и построй себе домик'),[{op:'build'}]));
+test('craft and give all',()=>{assert.deepEqual(localPlan('Сделай каменную кирку'),[{op:'craft',item:'stone_pickaxe',count:1}]);assert.deepEqual(localPlan('Скинь мне все что у тебя есть'),[{op:'giveAll'}]);});
+test('reject accidental hit in generated plan',()=>{assert.equal(validatePlan([{op:'hit'}],registry),null);assert.deepEqual(localPlan('Ударь меня'),[{op:'hit'}]);assert.equal(classify('Ты не должен ударять меня'),'chat');});
+test('bounded and typed plans',()=>{assert.equal(validatePlan([{op:'gather',item:'bogus',count:2}],registry),null);assert.equal(validatePlan([{op:'craft',item:'stone_pickaxe',count:1000}],registry),null);assert.equal(validatePlan([{op:'exec',item:'birch_log'}],registry),null);assert.equal(validatePlan([{op:'follow'},{op:'build'}],registry),null);assert.ok(validatePlan([{op:'gather',item:'birch_log',count:3}],registry));});
+test('generated actions must match requested verbs',()=>{assert.equal(planAllowed([{op:'giveAll'}],'сделай кирку'),false);assert.equal(planAllowed([{op:'craft'}],'сделай кирку'),true);});
+test('HUD command destination is fixed and text safely serialized',()=>{const p=actionbar('"\n/tp @a');assert.ok(p.startsWith('/title SPIDIDY actionbar '));assert.equal(JSON.parse(p.slice('/title SPIDIDY actionbar '.length)).text,'Усатый: " /tp @a');});

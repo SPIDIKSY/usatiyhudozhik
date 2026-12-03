@@ -1,0 +1,7 @@
+{
+    "name": "Freeguy",
+
+    "model": "groq/openai/gpt-oss-120b",
+
+    "max_tokens": 8000
+}
