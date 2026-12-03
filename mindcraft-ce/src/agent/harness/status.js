@@ -266,7 +266,7 @@ export function installStatus(a, send) {
             logEnvSnapshot('heartbeat', phase, niceDetail, color);
         }
 
-        if (!ended && process.env.HUDOJNIK_ACTIONBAR === '1' && b.players?.SPIDIDY) {
+        if (!ended && process.env.HUDOJNIK_ACTIONBAR === '1' && b.players?.[getPrimaryOwner()]) {
             try {
                 const text = phase + (niceDetail ? ' · ' + niceDetail : '') + lowHpTag;
                 send(actionbar(text, color));

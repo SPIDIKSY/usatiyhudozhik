@@ -4,17 +4,34 @@ export class ModelRouter {
         this.cloudHandler = options.cloudHandler || null;
         this.cloudEnabled = options.cloudEnabled === true && process.env.HUDOJNIK_CLOUD === '1';
         this.observability = options.observability || null;
+        this.maxConcurrentPerScope = Number.isFinite(options.maxConcurrentPerScope) ? options.maxConcurrentPerScope : 4;
         this.controllers = new Map();
-        this.metrics = { requests: 0, errors: 0, cancelled: 0, cloudHits: 0, localHits: 0 };
+        this.metrics = { requests: 0, errors: 0, cancelled: 0, rejectedQueue: 0, cloudHits: 0, localHits: 0 };
     }
 
-    beginScopedRequest(scope = 'chat') {
+    beginScopedRequest(scope = 'chat', options = {}) {
         const key = String(scope || 'chat');
+        if (options.singleFlight || key === 'plan') {
+            this.cancelScope(key, 'superseded_by_new_request');
+        }
+        const set = this.controllers.get(key) || new Set();
+        if (set.size >= this.maxConcurrentPerScope) {
+            this.metrics.rejectedQueue++;
+            const rejectedAc = new AbortController();
+            rejectedAc.abort(Object.assign(new Error(`Очередь запросов для "${key}" переполнена.`), { code: 'queue_limit' }));
+            return {
+                signal: rejectedAc.signal,
+                rejected: true,
+                cancel: () => {},
+                done: () => {},
+            };
+        }
         const ac = new AbortController();
-        if (!this.controllers.has(key)) this.controllers.set(key, new Set());
-        this.controllers.get(key).add(ac);
+        set.add(ac);
+        this.controllers.set(key, set);
         return {
             signal: ac.signal,
+            rejected: false,
             cancel: (reason = 'cancelled') => ac.abort(new Error(reason)),
             done: () => {
                 this.controllers.get(key)?.delete(ac);

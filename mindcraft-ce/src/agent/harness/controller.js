@@ -1,17 +1,15 @@
 import { readFileSync,writeFileSync,mkdirSync,renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { makeRegion,inside,inventory,normalizeIntent,stopPhrase,validatePlanQueue } from './policy.js';
-import { installTerritoryGuard,allowedAt,inHomeZone,safeFloor } from './territory.js';
-import { ensureItem,plannedHouse,houseProgress,buildHouseStep,plantOne,gather,woodTypes,fishOne,placeStation,placeBaseTorch,nearby } from './scenarios.js';
+import { installTerritoryGuard,allowedAt,inHomeZone } from './territory.js';
+import { houseProgress,woodTypes,nearby } from './scenarios.js';
 import { toolResult } from '../tool_result.js';
-import * as skills from '../library/skills.js';
 import pf from 'mineflayer-pathfinder';
-import { Vec3 } from 'vec3';
 import { safeFood } from './requests.js';
 import { HarnessRuntimeHub } from './runtime-hub.js';
 import { navigateSafely } from './navigation.js';
 import { MOTION_PRIORITY } from './motion-arbiter.js';
-import { getPrimaryOwner } from './player-config.js';
+import { getPrimaryOwner, isOwnerUsername } from './player-config.js';
 const OWNER=getPrimaryOwner();
 const PAUSE_MODES=['hunting','cowardice','item_collecting','torch_placing','elbow_room','unstuck'];
 const now=()=>Date.now();
@@ -65,22 +63,22 @@ export class IslandHarness{
         return allowedAt(this.bot,this.bot.entity?.position)?'Ладно, займусь островом.':'Включил автономку, возвращаюсь на остров.';
     }
     async control(source,text){
-        const t=normalizeIntent(text).replace(/[.!?]+$/, '').trim();const owner=source===OWNER;
+        const t=normalizeIntent(text).replace(/[.!?]+$/, '').trim();const owner=isOwnerUsername(source);
         const special=/^!island(?:corner|status|pause|resume|off|\()/i.test(t)||/^!island$/i.test(t);
-        if(special&&!owner)return {handled:true,text:'Территорию назначает только SPIDIDY.'};
+        if(special&&!owner)return {handled:true,text:`Территорию назначает только ${OWNER}.`};
         if(!owner)return null;
         try{
             if(t==='!islandstatus'||/^(?:усатый[, ]+)?как (?:там )?(?:твой )?остров[?!. ]*$/.test(t))return {handled:true,text:this.status,readonly:true};
             if(t==='!islandcorner'||/^(?:усатый[, ]+)?(?:отметь |запомни )?(?:первый|второй|следующий|противоположный) угол(?: острова)?$/.test(t)){
-                const pos=this.bot.players[OWNER]?.entity?.position;if(!pos)return {handled:true,text:'Не вижу тебя. Подойди ближе.'};
+                const pos=this.bot.players[source]?.entity?.position||this.bot.players[OWNER]?.entity?.position;if(!pos)return {handled:true,text:'Не вижу тебя. Подойди ближе.'};
                 if(!this.first||/первый угол/.test(t)){this.first={pos:pos.clone(),dimension:this.bot.game.dimension};await this.pause('Marking territory');return {handled:true,text:'Первый угол записал. Отметь противоположный угол.'};}
                 const a=this.first;if(a.dimension!==this.bot.game.dimension)throw Error('Different dimensions');const message=await this.assign(a.pos,pos);this.first=null;return {handled:true,text:message};
             }
             const m=/^!island\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)$/.exec(t);
-            if(m){const y=this.bot.players[OWNER]?.entity?.position?.y??this.bot.entity.position.y;return {handled:true,text:await this.assign({x:+m[1],y,z:+m[2]},{x:+m[3],y,z:+m[4]})};}
+            if(m){const y=this.bot.players[source]?.entity?.position?.y??this.bot.players[OWNER]?.entity?.position?.y??this.bot.entity.position.y;return {handled:true,text:await this.assign({x:+m[1],y,z:+m[2]},{x:+m[3],y,z:+m[4]})};}
             if(t==='!islandoff'||/(?:отвяж[иь]|убер[иь]|сброс[ьи]|забудь|сними).*(?:остров|баз[уы]|территори|привязк)/i.test(t)){await this.pause('База отвязана');this.state.region=null;this.state.house=null;this.first=null;this.applyRegion();this.save();return {handled:true,text:'Старую базу отвязал. Могу гулять свободно, а когда покажешь новое место — обоснуюсь там.'};}
             if(/(?:перенеси\s+баз|вот\s+тут.*(?:территори|остров|баз)|обоснуйся\s+(?:тут|здесь)|живи\s+(?:тут|здесь)|новая\s+баз)/i.test(t)){
-                const center=this.bot.players[OWNER]?.entity?.position||this.bot.entity?.position;
+                const center=this.bot.players[source]?.entity?.position||this.bot.players[OWNER]?.entity?.position||this.bot.entity?.position;
                 if(!center)return {handled:true,text:'Не вижу координат, подойди поближе.'};
                 const a={x:Math.floor(center.x)-16,y:Math.floor(center.y),z:Math.floor(center.z)-16};
                 const b={x:Math.floor(center.x)+16,y:Math.floor(center.y),z:Math.floor(center.z)+16};
@@ -95,6 +93,11 @@ export class IslandHarness{
     }
     async beginManual(){
         this.manual++;this.bot.hudojnikManualMode=true;this.next=now()+20000;this.generation++;
+        this.runtime?.modelRouter?.cancelScope?.('plan','manual_command');
+        if(this.runtime?.executor?.activeTask?.priority==='autonomous'){
+            this.runtime.executor.cancel('manual_command');
+            this.runtime.motionArbiter?.stopAll?.('manual_command');
+        }
         if(this.agent.actions.currentActionLabel.startsWith('island:'))await this.agent.actions.stop();
     }
     endManual(){this.manual=Math.max(0,this.manual-1);if(this.manual===0)this.bot.hudojnikManualMode=false;this.next=now()+2500;}
@@ -133,7 +136,7 @@ export class IslandHarness{
         }
         const llm=this.runtime?.llmRuntime;
         const choices=candidates.filter(x=>x!=='explore');
-        if(process.env.HUDOJNIK_LOCAL_PLANNER==='0'||!llm?.chat||choices.length<2||now()-this.lastPlannerAt<90000){
+        if(process.env.HUDOJNIK_LOCAL_PLANNER==='0'||(!llm?.chat&&typeof llm?.plan!=='function')||choices.length<2||now()-this.lastPlannerAt<90000){
             return candidates[0];
         }
         this.lastPlannerAt=now();
@@ -148,6 +151,7 @@ export class IslandHarness{
             lastResult:this.state.last||'',
             choices,
         };
+        const scoped=this.runtime?.modelRouter?.beginScopedRequest?.('plan',{singleFlight:true})||null;
         try{
             this.agent.hudPhase='Планирует (Qwen 30B)';
             const plannerCall=typeof llm.plan==='function'
@@ -156,6 +160,7 @@ export class IslandHarness{
                         {role:'system',content:'Ты стратег долгого планирования для автономного игрока Minecraft. Составь цепочку из 2-4 последовательных шагов развития, выбирая ТОЛЬКО точные строки из choices. Учитывай время суток (перед ночью/ночью приоритет: shelter, place_torch, mine_stone), здоровье/еду, наличие верстака/печи/сундука и недавнюю ошибку lastResult (если задача недавно не удалась, не ставь её первой). Отвечай ТОЛЬКО JSON: {"goal":"короткая цель по-русски","steps":["step1","step2"]}. Никогда не придумывай свои названия задач.'},
                         {role:'user',content:JSON.stringify(data)},
                     ],
+                    signal:scoped?.signal||null,
                 })
                 : llm.chat({
                     model:llm.plannerModel||'qwen3-coder:30b',
@@ -164,8 +169,10 @@ export class IslandHarness{
                         {role:'system',content:'Output JSON only: {"goal":"short Russian goal","steps":["exact choice"]}. Choose 2-4 steps strictly from choices.'},
                         {role:'user',content:JSON.stringify(data)},
                     ],
+                    signal:scoped?.signal||null,
                 });
             const res=await plannerCall;
+            if(scoped?.signal?.aborted)return candidates[0];
             const plan=validatePlanQueue(res?.text,choices);
             if(plan){
                 this.planGoal=plan.goal;
@@ -174,7 +181,11 @@ export class IslandHarness{
                 return plan.steps[0];
             }
         }catch(e){
-            console.warn('[Island] strategist fallback to local policy:',e?.message||e);
+            if(!scoped?.signal?.aborted){
+                console.warn('[Island] strategist fallback to local policy:',e?.message||e);
+            }
+        }finally{
+            scoped?.done?.();
         }
         return candidates[0];
     }
@@ -184,6 +195,7 @@ export class IslandHarness{
         if(task==='eat')return {type:'eat',taskId};
         if(task==='plant')return {type:'plant',taskId};
         if(task==='fish')return {type:'fish',taskId};
+        if(task==='place_crafting_table')return {type:'compound',taskId,steps:[{skillId:'place_station',args:{block:'crafting_table'}}]};
         if(task==='place_furnace')return {type:'compound',taskId,steps:[{skillId:'place_station',args:{block:'furnace'}}]};
         if(task==='place_chest')return {type:'compound',taskId,steps:[{skillId:'place_station',args:{block:'chest'}}]};
         if(task==='place_torch'){
@@ -195,29 +207,38 @@ export class IslandHarness{
         if(task==='wood'){const wood=woodTypes(this.bot)[0];return wood?{type:'gather',target:wood,count:4,taskId}:null;}
         if(task==='explore')return {type:'explore',taskId};
         if(task==='escape_water')return {type:'escape_water',taskId};
+        if(task==='store')return {type:'store',taskId};
         const target=task==='torch'?4:1;
         return {type:'craft',item:task,count:target,taskId};
     }
     async doTask(task){
         if(typeof task==='object'&&task!==null&&task.type){
-            const taskId=`island-${Date.now()}`;
-            const res=await this.runtime.executeGoal(taskId,task.goal||task.type,task,{isAborted:()=>Boolean(this.bot.interrupt_code||!this.state.enabled||this.manual>0)});
+            const taskId=`island-${task.key||task.type}-${Date.now()}`;
+            const res=await this.runtime.executeGoal(taskId,task.goal||task.type,{...task,taskId},{
+                priority:'autonomous',
+                isAborted:()=>Boolean(this.bot.interrupt_code||!this.state.enabled||this.manual>0),
+            });
             return toolResult(res.ok?'ok':(res.status==='cancelled'?'cancelled':'blocked'),res.summary||res.reason||task.type);
         }
         const taskId=`island-${task}-${Date.now()}`;
         const spec=this._taskToGoalSpec(task,taskId);
         if(!spec)return toolResult('blocked','Поблизости нет доступного дерева');
-        if(task==='place_torch'){
-            return await placeBaseTorch(this.bot);
-        }
-        if(task==='place_furnace'){
-            return await placeStation(this.bot,'furnace');
-        }
-        if(task==='place_chest'){
-            return await placeStation(this.bot,'chest');
-        }
-        const res=await this.runtime.executeGoal(taskId,`Остров: ${task}`,spec,{isAborted:()=>Boolean(this.bot.interrupt_code||!this.state.enabled||this.manual>0)});
+        const res=await this.runtime.executeGoal(taskId,`Остров: ${task}`,spec,{
+            priority:'autonomous',
+            isAborted:()=>Boolean(this.bot.interrupt_code||!this.state.enabled||this.manual>0),
+        });
         return toolResult(res.ok?'ok':(res.status==='cancelled'?'cancelled':'blocked'),res.summary||res.reason||`Задача ${task}`);
+    }
+    async maybeRestorePersistedTask(){
+        if(this.manual>0||this.agent._foregroundPending||this.bot?.isAlive===false)return null;
+        if(!this.runtime?.isWorldReadyForRestore?.())return null;
+        const saved=this.runtime.taskMemory?.getActiveTask?.();
+        if(!saved)return null;
+        if(saved.priority==='autonomous'&&!this.state.enabled)return null;
+        return await this.agent.actions.runAction('harness:restore',()=>this.runtime.restorePersistedTask({
+            manualActive:this.manual>0,
+            isAborted:()=>Boolean(this.bot.interrupt_code||this.manual>0),
+        }),{timeout:5});
     }
     tick(){
         void this.runtime?.runSafeReflexTick?.().catch((e)=>console.warn('[Reflex]',e?.message||e));
@@ -227,29 +248,53 @@ export class IslandHarness{
             void this.returnToIsland(generation).catch(e=>{console.warn('[Island] return:',e.message);this.next=now()+10000;}).finally(()=>{this.busy=false;});
             return;
         }
-        if((this.bot.health<=8||this.bot.food<=5)&&!safeFood(this.bot)&&!this.bot.inventory.items().some(i=>i.name==='fishing_rod'||i.name==='string')){this.next=now()+10000;this.state.last='Отдыхает: мало здоровья или еды';return;}
         this.busy=true;const generation=this.generation;
         void this.step(generation).catch(e=>{console.warn('[Island] step:',e.message);this.next=now()+10000;}).finally(()=>{this.busy=false;});
     }
     async step(generation){
         const snap=this.runtime?.worldEngine?.capture?.();
-        const autoGoal=this.runtime?.goalEngine?.selectAutonomousGoal?.(snap,{
+        const goalCandidates=this.runtime?.goalEngine?.selectAutonomousCandidates?.(snap,{
             manualActive:this.manual>0,
             activeTask:Boolean(this.runtime?.executor?.activeTask),
             reflexActive:Boolean(this.runtime?.reflexEngine?.activeReflex),
-        });
-        const choices=this.candidates();if(!choices.length&&!autoGoal){this.next=now()+15000;return;}
-        const task=autoGoal&&['escape_water','repair_shelter'].includes(autoGoal.type)
-            ? autoGoal
-            : (choices.includes(this.state.resumeTask)?this.state.resumeTask:await this.choose(choices));
-        const taskKey=typeof task==='string'?task:task.type;
+            hasRegion:Boolean(this.state.region),
+            preferredWood:woodTypes(this.bot)[0]||'oak_log',
+            ignoreGlobalCooldown:true,
+        })||[];
+
+        let task=null;
+        if(goalCandidates.length>0){
+            if(goalCandidates[0].urgent||goalCandidates[0].priority>=74){
+                task=goalCandidates[0];
+            }else{
+                const candidateKeys=goalCandidates.map(g=>g.key);
+                const chosenKey=candidateKeys.includes(this.state.resumeTask)
+                    ? this.state.resumeTask
+                    : await this.choose(candidateKeys);
+                task=goalCandidates.find(g=>g.key===chosenKey)||goalCandidates[0];
+            }
+            if(this.runtime?.goalEngine){
+                this.runtime.goalEngine.lastGoalAt=now();
+                this.runtime.goalEngine.lastSelectedGoal=task;
+            }
+        }else if(!this.runtime?.goalEngine){
+            const choices=this.candidates();
+            if(choices.length){
+                task=choices.includes(this.state.resumeTask)?this.state.resumeTask:await this.choose(choices);
+            }
+        }
+
+        if(!task){this.next=now()+12000;return;}
+        const taskKey=typeof task==='string'?task:(task.key||task.type);
         if(generation!==this.generation||!this.state.enabled||this.manual||!this.agent.isIdle())return;
-        console.log('[Island] task:',taskKey);this.agent.hudPhase='Остров: '+taskKey;this.state.resumeTask=typeof task==='string'?task:null;this.save();
+        console.log('[Island] task:',taskKey);this.agent.hudPhase='Остров: '+taskKey;this.state.resumeTask=taskKey;this.save();
         const result=await this.agent.actions.runAction('island:'+taskKey,()=>this.doTask(task),{timeout:3});
         if(generation!==this.generation)return;
         this.state.last=String(result.message||taskKey).slice(0,300);
         if(!result.interrupted)this.state.resumeTask=null;
-        if(result.status==='ok'){this.state.completed++;this.cooldowns.set(taskKey,now()+(taskKey==='explore'?20000:taskKey==='plant'?20000:2500));}
+        const okResult=result.status==='ok';
+        this.runtime?.goalEngine?.recordOutcome?.(taskKey,okResult,this.state.last);
+        if(okResult){this.state.completed++;this.cooldowns.set(taskKey,now()+(taskKey==='explore'||taskKey==='plant'?20000:2500));}
         else this.cooldowns.set(taskKey,now()+(result.interrupted?8000:(taskKey==='shelter'||taskKey==='repair_shelter'||taskKey==='plant'?45000:25000)));
         this.next=now()+2000;this.save();console.log('[Island]',this.state.last);
     }
