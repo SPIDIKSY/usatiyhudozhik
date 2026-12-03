@@ -21,6 +21,7 @@ const require = createRequire(import.meta.url);
 const plugin = require(path.join(ROOT_DIR, 'VoiceTest/package/lib/index.js'));
 
 export const voiceContext = new AsyncLocalStorage();
+const attachedVoiceBots = new WeakSet();
 
 export function loadVoicePlugin(bot) {
     bot.loadPlugin(plugin.plugin);
@@ -31,6 +32,8 @@ export function attachVoice(agent) {
     if (!bot?.voicechat || process.env.HUDOJNIK_VOICE === '0') {
         return;
     }
+    if (attachedVoiceBots.has(bot)) return;
+    attachedVoiceBots.add(bot);
     const allowed = getAllowedVoiceSpeakers();
     const speakers = new Map();
     const pending = new Map();

@@ -227,7 +227,7 @@ export async function escapeWater(bot, arbiter = null, options = {}) {
     const stepMs = Number.isFinite(options.stepMs) ? options.stepMs : 200;
 
     try {
-        while (!bot.interrupt_code && Date.now() < deadline) {
+        while (!bot.interrupt_code && !options.isAborted?.() && Date.now() < deadline) {
             if (arbiter && !arbiter.isOwner(token)) {
                 return { ok: false, status: 'preempted', reason: 'motion_preempted' };
             }
@@ -283,7 +283,7 @@ export async function escapeWater(bot, arbiter = null, options = {}) {
     }
 }
 
-export async function searchPathSlices(bot, movements, goal, timeoutMs = 1000) {
+export async function searchPathSlices(bot, movements, goal, timeoutMs = 1000, shouldStop = null) {
     if (!bot?.pathfinder?.getPathFromTo || !bot.entity?.position) {
         return bot?.pathfinder?.getPathTo?.(movements, goal, timeoutMs) ?? { status: 'noPath', path: [] };
     }
@@ -295,7 +295,7 @@ export async function searchPathSlices(bot, movements, goal, timeoutMs = 1000) {
     for (const step of iter) {
         last = step.result || last;
         slices++;
-        if (last.status !== 'partial' || bot.interrupt_code || Date.now() > deadline || slices >= 200) break;
+        if (last.status !== 'partial' || bot.interrupt_code || shouldStop?.() || Date.now() > deadline || slices >= 200) break;
         await new Promise((resolve) => setTimeout(resolve, 0));
     }
     return last;
@@ -305,7 +305,7 @@ export async function navigateSafely(bot, goal, options = {}) {
     if (!bot?.pathfinder || !bot.entity?.position) {
         return { ok: false, status: 'unavailable', reason: 'no_pathfinder', stepsTried: [] };
     }
-    if (bot.interrupt_code) {
+    if (bot.interrupt_code || options.isAborted?.()) {
         return { ok: false, status: 'interrupted', reason: 'interrupt_code', stepsTried: [] };
     }
 
@@ -323,13 +323,20 @@ export async function navigateSafely(bot, goal, options = {}) {
         return { ok: false, status: 'blocked', reason: 'arbiter_blocked', blockedBy: lease?.blockedBy, stepsTried: [] };
     }
     const token = ownsProvided ? providedToken : (lease?.token ?? owner);
+    const shouldStop = () => Boolean(bot.interrupt_code || options.isAborted?.() || (arbiter && !arbiter.isOwner(token)));
     const stepsTried = [];
 
     try {
         if (isInWaterNow(bot) && options.escapeWaterFirst !== false) {
             stepsTried.push('escape_water');
-            const shoreRes = await escapeWater(bot, arbiter, { maxMs: 3500, leaseToken: arbiter ? token : null });
-            if (bot.interrupt_code) return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            const shoreRes = await escapeWater(bot, arbiter, {
+                maxMs: 3500,
+                leaseToken: arbiter ? token : null,
+                isAborted: options.isAborted,
+            });
+            if (bot.interrupt_code || options.isAborted?.()) {
+                return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            }
             if (arbiter && !arbiter.isOwner(token)) {
                 return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
             }
@@ -349,11 +356,19 @@ export async function navigateSafely(bot, goal, options = {}) {
         let chosenMovements = null;
         let lastSearch = null;
         for (const strat of strategies) {
+            if (shouldStop()) {
+                return (arbiter && !arbiter.isOwner(token))
+                    ? { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried }
+                    : { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            }
             stepsTried.push(strat.name);
             const moves = createSafeMovements(bot, strat);
-            const res = await searchPathSlices(bot, moves, goal, options.searchTimeoutMs || 900);
-            if (bot.interrupt_code) {
+            const res = await searchPathSlices(bot, moves, goal, options.searchTimeoutMs || 900, shouldStop);
+            if (bot.interrupt_code || options.isAborted?.()) {
                 return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            }
+            if (arbiter && !arbiter.isOwner(token)) {
+                return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
             }
             lastSearch = res;
             if (res?.status === 'success') {
@@ -363,10 +378,21 @@ export async function navigateSafely(bot, goal, options = {}) {
         }
 
         if (!chosenMovements) {
+            if (shouldStop()) {
+                return (arbiter && !arbiter.isOwner(token))
+                    ? { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried }
+                    : { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            }
             // Try bounded unstick step before declaring NoPath so Planner can adapt (bridge/stairs/alternative).
             stepsTried.push('unstick_retry');
             const fallbackMoves = createSafeMovements(bot, { allowDig: false, allowParkour: true });
-            const retryRes = await searchPathSlices(bot, fallbackMoves, goal, 700);
+            const retryRes = await searchPathSlices(bot, fallbackMoves, goal, 700, shouldStop);
+            if (bot.interrupt_code || options.isAborted?.()) {
+                return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            }
+            if (arbiter && !arbiter.isOwner(token)) {
+                return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
+            }
             if (retryRes?.status === 'success') {
                 chosenMovements = fallbackMoves;
             } else {
@@ -384,15 +410,26 @@ export async function navigateSafely(bot, goal, options = {}) {
                 return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
             }
             const arrived = await arbiter.goto(token, goal);
-            if (!arrived) {
-                return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
+            if (!arrived || options.isAborted?.() || bot.interrupt_code) {
+                return (!arrived || !arbiter.isOwner(token))
+                    ? { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried }
+                    : { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
             }
         } else {
             bot.pathfinder.setMovements?.(chosenMovements);
             await bot.pathfinder.goto(goal);
+            if (bot.interrupt_code || options.isAborted?.()) {
+                return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+            }
         }
         return { ok: true, status: 'arrived', reason: 'ok', stepsTried };
     } catch (err) {
+        if (arbiter && !arbiter.isOwner(token)) {
+            return { ok: false, status: 'preempted', reason: 'motion_preempted', stepsTried };
+        }
+        if (bot.interrupt_code || options.isAborted?.()) {
+            return { ok: false, status: 'interrupted', reason: 'interrupted', stepsTried };
+        }
         return { ok: false, status: 'error', reason: err?.message || String(err), stepsTried };
     } finally {
         lease?.release?.();

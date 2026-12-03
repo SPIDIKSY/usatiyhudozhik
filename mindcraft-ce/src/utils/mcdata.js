@@ -243,8 +243,17 @@ export function mustCollectManually(blockName) {
     return full_names.includes(blockName.toLowerCase()) || partial_names.some(partial => blockName.toLowerCase().includes(partial));
 }
 
+function ensureMcData() {
+    if (!mcdata) {
+        mc_version = mc_version || settings.minecraft_version || '26.3';
+        mcdata = minecraftData(mc_version);
+    }
+    return mcdata;
+}
+
 export function getItemId(itemName) {
-    let item = mcdata.itemsByName[itemName];
+    const data = ensureMcData();
+    let item = data.itemsByName[itemName];
     if (item) {
         return item.id;
     }
@@ -252,7 +261,8 @@ export function getItemId(itemName) {
 }
 
 export function getItemName(itemId) {
-    let item = mcdata.items[itemId]
+    const data = ensureMcData();
+    let item = data.items[itemId]
     if (item) {
         return item.name;
     }
@@ -260,7 +270,8 @@ export function getItemName(itemId) {
 }
 
 export function getBlockId(blockName) {
-    let block = mcdata.blocksByName[blockName];
+    const data = ensureMcData();
+    let block = data.blocksByName[blockName];
     if (block) {
         return block.id;
     }
@@ -268,7 +279,8 @@ export function getBlockId(blockName) {
 }
 
 export function getBlockName(blockId) {
-    let block = mcdata.blocks[blockId]
+    const data = ensureMcData();
+    let block = data.blocks[blockId]
     if (block) {
         return block.name;
     }
@@ -276,7 +288,8 @@ export function getBlockName(blockId) {
 }
 
 export function getEntityId(entityName) {
-    let entity = mcdata.entitiesByName[entityName];
+    const data = ensureMcData();
+    let entity = data.entitiesByName[entityName];
     if (entity) {
         return entity.id;
     }
@@ -287,9 +300,10 @@ export function getAllItems(ignore) {
     if (!ignore) {
         ignore = [];
     }
+    const data = ensureMcData();
     let items = []
-    for (const itemId in mcdata.items) {
-        const item = mcdata.items[itemId];
+    for (const itemId in data.items) {
+        const item = data.items[itemId];
         if (!ignore.includes(item.name)) {
             items.push(item);
         }
@@ -310,9 +324,10 @@ export function getAllBlocks(ignore) {
     if (!ignore) {
         ignore = [];
     }
+    const data = ensureMcData();
     let blocks = []
-    for (const blockId in mcdata.blocks) {
-        const block = mcdata.blocks[blockId];
+    for (const blockId in data.blocks) {
+        const block = data.blocks[blockId];
         if (!ignore.includes(block.name)) {
             blocks.push(block);
         }
@@ -330,17 +345,18 @@ export function getAllBlockIds(ignore) {
 }
 
 export function getAllBiomes() {
-    return mcdata.biomes;
+    return ensureMcData().biomes;
 }
 
 export function getItemCraftingRecipes(itemName) {
+    const data = ensureMcData();
     let itemId = getItemId(itemName);
-    if (!mcdata.recipes[itemId]) {
+    if (!data.recipes[itemId]) {
         return null;
     }
 
     let recipes = [];
-    for (let r of mcdata.recipes[itemId]) {
+    for (let r of data.recipes[itemId]) {
         let recipe = {};
         let ingredients = [];
         if (r.ingredients) {

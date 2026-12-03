@@ -210,83 +210,76 @@ export async function smeltItem(bot, itemName, num=1) {
 
     console.log('smelting...');
     const furnace = await bot.openFurnace(furnaceBlock);
-    // check if the furnace is already smelting something
-    let input_item = furnace.inputItem();
-    if (input_item && input_item.type !== mc.getItemId(itemName) && input_item.count > 0) {
-        // TODO: check if furnace is currently burning fuel. furnace.fuel is always null, I think there is a bug.
-        // This only checks if the furnace has an input item, but it may not be smelting it and should be cleared.
-        log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}.`);
-        if (placedFurnace)
-            await collectBlock(bot, 'furnace', 1);
-        return false;
-    }
-    // check if the bot has enough items to smelt
-    let inv_counts = world.getInventoryCounts(bot);
-    if (!inv_counts[itemName] || inv_counts[itemName] < num) {
-        log(bot, `You do not have enough ${itemName} to smelt.`);
-        if (placedFurnace)
-            await collectBlock(bot, 'furnace', 1);
-        return false;
-    }
-
-    // fuel the furnace
-    if (!furnace.fuelItem()) {
-        let fuel = mc.getSmeltingFuel(bot);
-        if (!fuel) {
-            log(bot, `You have no fuel to smelt ${itemName}, you need coal, charcoal, or wood.`);
-            if (placedFurnace)
-                await collectBlock(bot, 'furnace', 1);
-            return false;
-        }
-        log(bot, `Using ${fuel.name} as fuel.`);
-
-        const put_fuel = Math.ceil(num / mc.getFuelSmeltOutput(fuel.name));
-
-        if (fuel.count < put_fuel) {
-            log(bot, `You don't have enough ${fuel.name} to smelt ${num} ${itemName}; you need ${put_fuel}.`);
-            if (placedFurnace)
-                await collectBlock(bot, 'furnace', 1);
-            return false;
-        }
-        await furnace.putFuel(fuel.type, null, put_fuel);
-        log(bot, `Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
-        console.log(`Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`)
-    }
-    // put the items in the furnace
-    await furnace.putInput(mc.getItemId(itemName), null, num);
-    // wait for the items to smelt
     let total = 0;
     let smelted_item = null;
-    await new Promise(resolve => setTimeout(resolve, 200));
-    let last_collected = Date.now();
-    while (total < num) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (furnace.outputItem()) {
-            smelted_item = await furnace.takeOutput();
-            if (smelted_item) {
-                total += smelted_item.count;
-                last_collected = Date.now();
+    try {
+        // check if the furnace is already smelting something
+        let input_item = furnace.inputItem();
+        if (input_item && input_item.type !== mc.getItemId(itemName) && input_item.count > 0) {
+            log(bot, `The furnace is currently smelting ${mc.getItemName(input_item.type)}.`);
+            return false;
+        }
+        // check if the bot has enough items to smelt
+        let inv_counts = world.getInventoryCounts(bot);
+        if (!inv_counts[itemName] || inv_counts[itemName] < num) {
+            log(bot, `You do not have enough ${itemName} to smelt.`);
+            return false;
+        }
+
+        // fuel the furnace
+        if (!furnace.fuelItem()) {
+            let fuel = mc.getSmeltingFuel(bot);
+            if (!fuel) {
+                log(bot, `You have no fuel to smelt ${itemName}, you need coal, charcoal, or wood.`);
+                return false;
+            }
+            log(bot, `Using ${fuel.name} as fuel.`);
+
+            const put_fuel = Math.ceil(num / mc.getFuelSmeltOutput(fuel.name));
+
+            if (fuel.count < put_fuel) {
+                log(bot, `You don't have enough ${fuel.name} to smelt ${num} ${itemName}; you need ${put_fuel}.`);
+                return false;
+            }
+            await furnace.putFuel(fuel.type, null, put_fuel);
+            log(bot, `Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`);
+            console.log(`Added ${put_fuel} ${mc.getItemName(fuel.type)} to furnace fuel.`)
+        }
+        assertActionOwner(bot);
+        // put the items in the furnace
+        await furnace.putInput(mc.getItemId(itemName), null, num);
+        // wait for the items to smelt
+        await new Promise(resolve => setTimeout(resolve, 200));
+        let last_collected = Date.now();
+        while (total < num) {
+            if (bot.interrupt_code || actionContext(bot)?.signal.aborted) break;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            if (bot.interrupt_code || actionContext(bot)?.signal.aborted) break;
+            if (furnace.outputItem()) {
+                smelted_item = await furnace.takeOutput();
+                if (smelted_item) {
+                    total += smelted_item.count;
+                    last_collected = Date.now();
+                }
+            }
+            if (Date.now() - last_collected > 11000) {
+                break; // if nothing has been collected in 11 seconds, stop
             }
         }
-        if (Date.now() - last_collected > 11000) {
-            break; // if nothing has been collected in 11 seconds, stop
+        // take all remaining in input/fuel slots if not aborted
+        if (!bot.interrupt_code && !actionContext(bot)?.signal.aborted) {
+            if (furnace.inputItem()) {
+                await furnace.takeInput();
+            }
+            if (furnace.fuelItem()) {
+                await furnace.takeFuel();
+            }
         }
-        if (bot.interrupt_code) {
-            break;
+    } finally {
+        try { await bot.closeWindow(furnace); } catch { /* ignore closed window */ }
+        if (placedFurnace && !bot.interrupt_code && !actionContext(bot)?.signal.aborted) {
+            await collectBlock(bot, 'furnace', 1).catch(() => {});
         }
-    }
-    // take all remaining in input/fuel slots
-    if (furnace.inputItem()) {
-        await furnace.takeInput();
-    }
-    if (furnace.fuelItem()) {
-        await furnace.takeFuel();
-    }
-
-    await bot.closeWindow(furnace);
-
-    if (placedFurnace) {
-        await collectBlock(bot, 'furnace', 1);
     }
     if (total === 0) {
         log(bot, `Failed to smelt ${itemName}.`);
@@ -912,7 +905,8 @@ export async function discard(bot, itemName, num=-1) {
      * await skills.discard(bot, "oak_log");
      **/
     let discarded = 0;
-    while (true) {
+    while (!bot.interrupt_code && !actionContext(bot)?.signal.aborted) {
+        assertActionOwner(bot);
         let item = bot.inventory.findInventoryItem(itemName);
         if (!item) {
             break;
@@ -962,9 +956,13 @@ export async function putInChest(bot, itemName, num=-1) {
     }
     let to_put = num === -1 ? item.count : Math.min(num, item.count);
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
+    assertActionOwner(bot);
     const chestContainer = await bot.openContainer(chest);
-    await chestContainer.deposit(item.type, null, to_put);
-    await chestContainer.close();
+    try {
+        await chestContainer.deposit(item.type, null, to_put);
+    } finally {
+        try { await chestContainer.close(); } catch { /* ignore closed container */ }
+    }
     log(bot, `Successfully put ${to_put} ${itemName} in the chest.`);
     return true;
 }
@@ -986,32 +984,33 @@ export async function takeFromChest(bot, itemName, num=-1) {
         return false;
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
+    assertActionOwner(bot);
     const chestContainer = await bot.openContainer(chest);
-    
-    // Find all matching items in the chest
-    let matchingItems = chestContainer.containerItems().filter(item => item.name === itemName);
-    if (matchingItems.length === 0) {
-        log(bot, `Could not find any ${itemName} in the chest.`);
-        await chestContainer.close();
-        return false;
-    }
-    
-    let totalAvailable = matchingItems.reduce((sum, item) => sum + item.count, 0);
-    let remaining = num === -1 ? totalAvailable : Math.min(num, totalAvailable);
     let totalTaken = 0;
-    
-    // Take items from each slot until we've taken enough or run out
-    for (const item of matchingItems) {
-        if (remaining <= 0) break;
+    try {
+        // Find all matching items in the chest
+        let matchingItems = chestContainer.containerItems().filter(item => item.name === itemName);
+        if (matchingItems.length === 0) {
+            log(bot, `Could not find any ${itemName} in the chest.`);
+            return false;
+        }
         
-        let toTakeFromSlot = Math.min(remaining, item.count);
-        await chestContainer.withdraw(item.type, null, toTakeFromSlot);
+        let totalAvailable = matchingItems.reduce((sum, item) => sum + item.count, 0);
+        let remaining = num === -1 ? totalAvailable : Math.min(num, totalAvailable);
         
-        totalTaken += toTakeFromSlot;
-        remaining -= toTakeFromSlot;
+        // Take items from each slot until we've taken enough or run out
+        for (const item of matchingItems) {
+            if (remaining <= 0 || bot.interrupt_code || actionContext(bot)?.signal.aborted) break;
+            
+            let toTakeFromSlot = Math.min(remaining, item.count);
+            await chestContainer.withdraw(item.type, null, toTakeFromSlot);
+            
+            totalTaken += toTakeFromSlot;
+            remaining -= toTakeFromSlot;
+        }
+    } finally {
+        try { await chestContainer.close(); } catch { /* ignore closed container */ }
     }
-    
-    await chestContainer.close();
     log(bot, `Successfully took ${totalTaken} ${itemName} from the chest.`);
     return totalTaken > 0;
 }
@@ -1031,18 +1030,22 @@ export async function viewChest(bot) {
         return false;
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
+    assertActionOwner(bot);
     const chestContainer = await bot.openContainer(chest);
-    let items = chestContainer.containerItems();
-    if (items.length === 0) {
-        log(bot, `The chest is empty.`);
-    }
-    else {
-        log(bot, `The chest contains:`);
-        for (let item of items) {
-            log(bot, `${item.count} ${item.name}`);
+    try {
+        let items = chestContainer.containerItems();
+        if (items.length === 0) {
+            log(bot, `The chest is empty.`);
         }
+        else {
+            log(bot, `The chest contains:`);
+            for (let item of items) {
+                log(bot, `${item.count} ${item.name}`);
+            }
+        }
+    } finally {
+        try { await chestContainer.close(); } catch { /* ignore closed container */ }
     }
-    await chestContainer.close();
     return true;
 }
 
@@ -1566,8 +1569,9 @@ export async function followPlayer(bot, username, distance=4) {
     log(bot, `You are now actively following player ${username}.`);
 
 
-    while (!bot.interrupt_code) {
+    while (!bot.interrupt_code && !actionContext(bot)?.signal.aborted) {
         await new Promise(resolve => setTimeout(resolve, 500));
+        if (bot.interrupt_code || actionContext(bot)?.signal.aborted) break;
         // in cheat mode, if the distance is too far, teleport to the player
         const distance_from_player = bot.entity.position.distanceTo(player.position);
 

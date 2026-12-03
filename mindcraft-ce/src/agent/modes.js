@@ -130,6 +130,7 @@ const modes_list = [
         on: true,
         active: false,
         update: async function (agent) {
+            if (agent?.harness?.runtime?.reflexEngine) return;
             const enemy = world.getNearestEntityWhere(agent.bot, entity => isActiveThreat(agent.bot, entity), 16);
             if (enemy && await world.isClearPath(agent.bot, enemy)) {
                 say(agent, `Aaa! A ${enemy.name.replace("_", " ")}!`);
@@ -314,28 +315,41 @@ const modes_list = [
 ];
 
 async function execute(mode, agent, func, timeout=-1) {
-    if (agent.self_prompter.isActive())
-        agent.self_prompter.stopLoop();
-    let interrupted_action = agent.actions.currentActionLabel;
-    mode.active = true;
-    let code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
-        return await func();
-    }, { timeout: timeout<0 && agent.bot.hudojnikRegion ? 0.6 : timeout });
-    mode.active = false;
-    console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
+    const arbiter = agent?.motionArbiter || agent?.harness?.runtime?.motionArbiter || null;
+    let lease = null;
+    if (arbiter && mode.name !== 'idle_staring') {
+        const priority = ['creeper_escape', 'self_preservation', 'self_defense', 'cowardice'].includes(mode.name) ? 95 : 10;
+        if (priority <= 10 && !arbiter.isIdleAllowed()) return;
+        lease = arbiter.acquire(`mode:${mode.name}`, priority, `Режим ${mode.name}`);
+        if (!lease?.ok) return;
+    }
+    try {
+        if (agent.self_prompter.isActive())
+            agent.self_prompter.stopLoop();
+        let interrupted_action = agent.actions.currentActionLabel;
+        mode.active = true;
+        let code_return = await agent.actions.runAction(`mode:${mode.name}`, async () => {
+            return await func();
+        }, { timeout: timeout<0 && agent.bot.hudojnikRegion ? 0.6 : timeout });
+        mode.active = false;
+        console.log(`Mode ${mode.name} finished executing, code_return: ${code_return.message}`);
 
-    let should_reprompt = 
-        interrupted_action && // it interrupted a previous action
-        !agent.actions.resume_func && // there is no resume function
-        !agent.self_prompter.isActive() && // self prompting is not on
-        (!code_return.interrupted || code_return.timedout); // this mode action was not interrupted by something else (its own timeout does not count)
+        let should_reprompt = 
+            interrupted_action && // it interrupted a previous action
+            !agent.actions.resume_func && // there is no resume function
+            !agent.self_prompter.isActive() && // self prompting is not on
+            (!code_return.interrupted || code_return.timedout); // this mode action was not interrupted by something else (its own timeout does not count)
 
-    if (should_reprompt && !agent.harness?.state.region) {
-        // auto prompt to respond to the interruption
-        let role = convoManager.inConversation() ? agent.last_sender : 'system';
-        let logs = agent.bot.modes.flushBehaviorLog();
-        agent.handleMessage(role, `(AUTO MESSAGE)Your previous action '${interrupted_action}' was interrupted by ${mode.name}.
+        if (should_reprompt && !agent.harness?.state.region) {
+            // auto prompt to respond to the interruption
+            let role = convoManager.inConversation() ? agent.last_sender : 'system';
+            let logs = agent.bot.modes.flushBehaviorLog();
+            agent.handleMessage(role, `(AUTO MESSAGE)Your previous action '${interrupted_action}' was interrupted by ${mode.name}.
         Your behavior log: ${logs}\nRespond accordingly.`);
+        }
+    } finally {
+        mode.active = false;
+        lease?.release?.();
     }
 }
 

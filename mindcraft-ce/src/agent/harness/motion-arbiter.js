@@ -14,16 +14,32 @@ export class MotionArbiter {
         this.preemptCount = 0;
         this._nextToken = 1;
         this._epoch = 1;
-        this._attachedBots = new WeakSet();
+        this._attachedBots = new WeakMap();
     }
 
     attachBot(bot) {
         this.bot = bot;
         if (!bot || this._attachedBots.has(bot)) return;
-        this._attachedBots.add(bot);
+        const onDeath = () => this.stopAll('bot_death');
+        const onEnd = () => this.stopAll('bot_end');
+        this._attachedBots.set(bot, { onDeath, onEnd });
         if (typeof bot.on === 'function') {
-            bot.on('death', () => this.stopAll('bot_death'));
-            bot.on('end', () => this.stopAll('bot_end'));
+            bot.on('death', onDeath);
+            bot.on('end', onEnd);
+        }
+    }
+
+    detachBot(bot = this.bot) {
+        if (!bot) return;
+        const handlers = this._attachedBots.get(bot);
+        if (!handlers) return;
+        this._attachedBots.delete(bot);
+        if (typeof bot.off === 'function') {
+            bot.off('death', handlers.onDeath);
+            bot.off('end', handlers.onEnd);
+        } else if (typeof bot.removeListener === 'function') {
+            bot.removeListener('death', handlers.onDeath);
+            bot.removeListener('end', handlers.onEnd);
         }
     }
 
@@ -197,36 +213,24 @@ export class MotionArbiter {
     }
 
     _haltLowLevel() {
-        try {
-            this.bot?.stopDigging?.();
-        } catch {
-            // Ignore absent or mock digging state
-        }
-        try {
-            this.bot?.stopFishing?.();
-        } catch {
-            // Ignore absent fishing plugin
-        }
-        try {
-            this.bot?.collectBlock?.cancelTask?.();
-        } catch {
-            // Ignore absent collectblock plugin
-        }
-        try {
-            this.bot?.pathfinder?.stop?.();
-        } catch {
-            // Mock bots may omit stop implementation details
-        }
-        try {
-            this.bot?.pvp?.stop?.();
-        } catch {
-            // Ignore absent pvp plugin
-        }
-        try {
-            this.bot?.clearControlStates?.();
-        } catch {
-            // Ignore absent control states
-        }
+        const safeCall = (fn) => {
+            try {
+                const res = fn();
+                if (res && typeof res.then === 'function') {
+                    res.catch(() => {});
+                }
+            } catch {
+                // Ignore absent or mock stop gaps
+            }
+        };
+        safeCall(() => this.bot?.stopDigging?.());
+        safeCall(() => this.bot?.stopFishing?.());
+        safeCall(() => this.bot?.collectBlock?.cancelTask?.());
+        safeCall(() => this.bot?.pathfinder?.stop?.());
+        safeCall(() => this.bot?.pathfinder?.setGoal?.(null));
+        safeCall(() => this.bot?.pvp?.stop?.());
+        safeCall(() => this.bot?.clearControlStates?.());
+        safeCall(() => (this.bot?.currentWindow ? this.bot?.closeWindow?.(this.bot.currentWindow) : null));
     }
 
     getStatus() {
